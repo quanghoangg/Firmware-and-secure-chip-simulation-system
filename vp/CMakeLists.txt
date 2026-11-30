@@ -6,7 +6,8 @@ if(EXISTS "$ENV{VERILATOR_ROOT}/share/verilator/verilator-config.cmake")
 endif()
 find_package(verilator CONFIG REQUIRED HINTS ENV VERILATOR_ROOT)
 
-foreach(name IN ITEMS ROM_BASE ROM_SIZE SRAM_BASE SRAM_SIZE UART0_BASE UART0_SIZE AES_BASE AES_SIZE)
+foreach(name IN ITEMS ROM_BASE ROM_SIZE SRAM_BASE SRAM_SIZE UART0_BASE UART0_SIZE
+    AES_BASE AES_SIZE HMAC_BASE HMAC_SIZE)
   math(EXPR HONHON_${name}_DEC "${HONHON_${name}}")
 endforeach()
 configure_file(../hw/rtl/honhon_soc_pkg.sv.in honhon_soc_pkg.sv @ONLY)
@@ -25,6 +26,7 @@ verilate(honhon-vp
   SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/rtl/opentitan.vlt"
     "${HONHON_OPENTITAN_DIR}/hw/ip/aes/lint/aes.vlt"
+    "${HONHON_OPENTITAN_DIR}/hw/ip/hmac/lint/hmac.vlt"
     ${OPENTITAN_RTL_PACKAGES}
     "${CMAKE_CURRENT_BINARY_DIR}/honhon_soc_pkg.sv"
     "${CMAKE_CURRENT_SOURCE_DIR}/../hw/rtl/honhon_bus.sv"
@@ -47,4 +49,9 @@ if(BUILD_TESTING AND HONHON_FIRMWARE_NAME STREQUAL "uart_echo")
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/uart_echo.py"
       "$<TARGET_FILE:honhon-vp>")
   set_tests_properties(honhon.uart_echo PROPERTIES TIMEOUT 20)
+elseif(BUILD_TESTING AND HONHON_FIRMWARE_NAME STREQUAL "sha256")
+  add_test(NAME honhon.sha256
+    COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/sha256.py"
+      "$<TARGET_FILE:honhon-vp>")
+  set_tests_properties(honhon.sha256 PROPERTIES TIMEOUT 900)
 endif()

@@ -99,6 +99,36 @@ Chờ `STATUS.IDLE` trước khi cấu hình và ghi cùng một giá trị hai 
 
 VP cấp dữ liệu entropy cố định để mô phỏng. Khóa được nạp qua MMIO, còn giao diện nạp khóa từ key manager được để ở trạng thái không có khóa hợp lệ.
 
+## Ví dụ SHA-256
+
+Example `sha256` nhận một dòng văn bản qua UART rồi băm bằng khối HMAC của OpenTitan ở chế độ SHA-256. Khối HMAC nằm tại `0x40002000`, dùng `HONHON_HMAC_BASE` và `hw/top/hmac_regs.h`.
+
+Từ thư mục gốc của repo, build và chạy VP:
+
+```sh
+cd sw/example/sha256
+cmake --workflow --preset build
+cmake --build build --target run_vp
+```
+
+Mở terminal thứ hai và kết nối đến đúng PTY VP vừa in ra:
+
+```sh
+python3 -m serial.tools.miniterm /dev/pts/N 115200 --raw
+```
+
+Nhập chuỗi tại dấu nhắc `sha256>` rồi nhấn Enter. Nhấn Backspace để sửa văn bản, hoặc Enter trên dòng rỗng để băm chuỗi rỗng. Mỗi dòng tối đa 1024 byte, gồm cả byte UTF-8. Firmware giữ nguyên dấu cách và bỏ ký tự kết thúc dòng khỏi dữ liệu băm. Dòng vượt giới hạn sẽ được báo lỗi để nhập lại.
+
+```text
+sha256> abc
+SHA-256 = ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
+sha256>
+```
+
+Đối chiếu kết quả trên máy tính bằng `python3 -c 'import hashlib; print(hashlib.sha256(input().encode("utf-8")).hexdigest())'` rồi nhập cùng chuỗi. Thoát `miniterm` bằng `Ctrl+]`. Log đầy đủ nằm tại `build/uart0.log`.
+
+Chạy `ctest --test-dir build --output-on-failure` từ thư mục example để kiểm tra chuỗi rỗng, UTF-8, nhiều lần băm, các độ dài quanh biên khối SHA-256 và giới hạn dòng nhập.
+
 ## Mã nguồn và môi trường
 
 - `hw/` ghép các IP OpenTitan và định nghĩa bản đồ địa chỉ dùng chung.

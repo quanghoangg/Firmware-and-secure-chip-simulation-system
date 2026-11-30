@@ -12,6 +12,8 @@ module honhon_bus (
   tl_h2d_t request;
   tl_d2h_t response;
   localparam int SelectWidth = $clog2(NumDevices + 1);
+  // Register the HMAC port to break ready/valid paths through its internal socket.
+  localparam bit [NumDevices-1:0] DevicePass = '{HmacDevice: 1'b0, default: 1'b1};
   logic [SelectWidth-1:0] select_device;
 
   tlul_socket_m1 #(.M(2)) u_arbiter (
@@ -29,12 +31,14 @@ module honhon_bus (
       select_device = SelectWidth'(2);
     end else if (request.a_address >= AesBase && request.a_address < AesBase + AesSize) begin
       select_device = SelectWidth'(3);
+    end else if (request.a_address >= HmacBase && request.a_address < HmacBase + HmacSize) begin
+      select_device = SelectWidth'(HmacDevice);
     end else begin
       select_device = SelectWidth'(NumDevices);
     end
   end
 
-  tlul_socket_1n #(.N(NumDevices)) u_decoder (
+  tlul_socket_1n #(.N(NumDevices), .DReqPass(DevicePass), .DRspPass(DevicePass)) u_decoder (
     .clk_i, .rst_ni,
     .tl_h_i(request), .tl_h_o(response),
     .tl_d_o(device_o), .tl_d_i(device_i),

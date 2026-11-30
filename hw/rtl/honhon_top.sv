@@ -160,4 +160,12 @@ module honhon_top (
     .tl_i(device_request[3]), .tl_o(device_response[3]),
     .alert_rx_i({aes_reg_pkg::NumAlerts{prim_alert_pkg::ALERT_RX_DEFAULT}}), .alert_tx_o()
   );
+
+  hmac #(.AlertAsyncOn('0)) u_hmac (
+    .clk_i, .rst_ni,
+    .tl_i(device_request[HmacDevice]), .tl_o(device_response[HmacDevice]),
+    .alert_rx_i({hmac_reg_pkg::NumAlerts{prim_alert_pkg::ALERT_RX_DEFAULT}}), .alert_tx_o(),
+    .keymgr_key_i(keymgr_dpe_pkg::WIDE_HW_KEY_REQ_DEFAULT),
+    .intr_hmac_done_o(), .intr_fifo_empty_o(), .intr_hmac_err_o(), .idle_o()
+  );
 endmodule
