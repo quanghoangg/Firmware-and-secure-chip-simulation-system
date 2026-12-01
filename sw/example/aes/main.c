@@ -13,8 +13,9 @@
 
 enum {
   kBlockBytes = 16,
+  kMaxMessageBytes = 256,
   kHexPrefixBytes = 4,
-  kLineCapacity = kHexPrefixBytes + 2 * kBlockBytes,
+  kLineCapacity = kHexPrefixBytes + 2 * kMaxMessageBytes,
   kPollLimit = 200000,
   // CSRNG commands with entropy_src enabled and no extra seed words.
   kCsrngInstantiate = 0x901,
@@ -99,29 +100,26 @@ static int hex_value(uint8_t byte) {
   return -1;
 }
 
-static bool parse_block(const uint8_t *line, size_t length,
-                        uint8_t block[kBlockBytes]) {
-  if (length >= kHexPrefixBytes &&
-      line[0] == 'h' && line[1] == 'e' && line[2] == 'x' && line[3] == ':') {
-    if (length != kLineCapacity) {
-      return false;
-    }
-    for (size_t i = 0; i < kBlockBytes; ++i) {
-      const int high = hex_value(line[kHexPrefixBytes + 2 * i]);
-      const int low = hex_value(line[kHexPrefixBytes + 2 * i + 1]);
-      if (high < 0 || low < 0) {
-        return false;
-      }
-      block[i] = (uint8_t)((high << 4) | low);
-    }
-    return true;
+static bool decode_message(uint8_t *line, size_t *length) {
+  if (*length < kHexPrefixBytes ||
+      line[0] != 'h' || line[1] != 'e' || line[2] != 'x' || line[3] != ':') {
+    return *length <= kMaxMessageBytes;
   }
-  if (length > kBlockBytes) {
+
+  const size_t digits = *length - kHexPrefixBytes;
+  if (digits == 0 || digits % 2 != 0) {
     return false;
   }
-  for (size_t i = 0; i < kBlockBytes; ++i) {
-    block[i] = i < length ? line[i] : 0;
+  // Decoded bytes fit at the front of the input buffer.
+  for (size_t i = 0; i < digits / 2; ++i) {
+    const int high = hex_value(line[kHexPrefixBytes + 2 * i]);
+    const int low = hex_value(line[kHexPrefixBytes + 2 * i + 1]);
+    if (high < 0 || low < 0) {
+      return false;
+    }
+    line[i] = (uint8_t)((high << 4) | low);
   }
+  *length = digits / 2;
   return true;
 }
 
@@ -253,18 +251,58 @@ static bool aes_encrypt_block(mmio_region_t aes, uint8_t block[kBlockBytes]) {
   return true;
 }
 
-static bool print_state(const UART_HandleTypeDef *uart, const char *label,
-                        const uint8_t state[kBlockBytes]) {
+static bool print_blocks_hex(const UART_HandleTypeDef *uart, const char *label,
+                             const uint8_t *bytes, size_t block_count) {
   static const char hex[] = "0123456789abcdef";
-  uint8_t line[2 * kBlockBytes + 2];
-  for (size_t i = 0; i < kBlockBytes; ++i) {
-    line[2 * i] = hex[state[i] >> 4];
-    line[2 * i + 1] = hex[state[i] & 0xf];
+  if (!write_text(uart, label)) {
+    return false;
   }
-  line[2 * kBlockBytes] = '\r';
-  line[2 * kBlockBytes + 1] = '\n';
-  return write_text(uart, label) &&
-         HAL_UART_Transmit(uart, line, sizeof(line)) == HAL_OK;
+  for (size_t block = 0; block < block_count; ++block) {
+    uint8_t digits[2 * kBlockBytes];
+    for (size_t i = 0; i < kBlockBytes; ++i) {
+      const uint8_t byte = bytes[block * kBlockBytes + i];
+      digits[2 * i] = hex[byte >> 4];
+      digits[2 * i + 1] = hex[byte & 0xf];
+    }
+    if (HAL_UART_Transmit(uart, digits, sizeof(digits)) != HAL_OK) {
+      return false;
+    }
+  }
+  return write_text(uart, "\r\n");
+}
+
+static bool write_number(const UART_HandleTypeDef *uart, uint32_t number) {
+  uint8_t digits[10];
+  size_t start = sizeof(digits);
+  do {
+    digits[--start] = '0' + number % 10;
+    number /= 10;
+  } while (number != 0);
+  return HAL_UART_Transmit(uart, digits + start, sizeof(digits) - start) == HAL_OK;
+}
+
+static bool encrypt_message(const UART_HandleTypeDef *uart, mmio_region_t aes,
+                            uint8_t *message, size_t length) {
+  // An empty text line is still a valid all-zero demo block.
+  const size_t block_count = length == 0 ? 1 : (length + kBlockBytes - 1) / kBlockBytes;
+  for (size_t i = length; i < block_count * kBlockBytes; ++i) {
+    message[i] = 0;
+  }
+
+  for (size_t i = 0; i < block_count; ++i) {
+    uint8_t *block = message + i * kBlockBytes;
+    // The UART HAL finishes transmitting the header before the VP prints the trace.
+    if (!write_text(uart, "Block ") || !write_number(uart, i + 1) ||
+        !write_text(uart, "/") || !write_number(uart, block_count) ||
+        !write_text(uart, "\r\n") || !print_blocks_hex(uart, "Plaintext  ", block, 1)) {
+      return false;
+    }
+    if (!aes_encrypt_block(aes, block)) {
+      write_text(uart, "ERROR: AES alert or timeout.\r\n");
+      return false;
+    }
+  }
+  return print_blocks_hex(uart, "Ciphertext ", message, block_count);
 }
 
 int main(void) {
@@ -275,8 +313,8 @@ int main(void) {
   };
   if (HAL_UART_Init(&uart) != HAL_OK ||
       !write_text(&uart, "AES-128 ECB round trace\r\n"
-                         "Enter up to 16 text bytes or hex:<32 digits>.\r\n") ||
-      !print_state(&uart, "Demo key   ", kDemoKey)) {
+                         "Enter up to 256 bytes as text or hex:<pairs of digits>.\r\n") ||
+      !print_blocks_hex(&uart, "Demo key   ", kDemoKey, 1)) {
     return 1;
   }
 
@@ -298,23 +336,14 @@ int main(void) {
       return 1;
     }
 
-    uint8_t block[kBlockBytes];
-    if (result == kLineTooLong || !parse_block(line, length, block)) {
-      if (!write_text(&uart, "ERROR: enter up to 16 text bytes or hex:<32 digits>.\r\n")) {
+    if (result == kLineTooLong || !decode_message(line, &length)) {
+      if (!write_text(&uart, "ERROR: enter up to 256 bytes as text or hex:<pairs of digits>.\r\n")) {
         return 1;
       }
       continue;
     }
 
-    // The UART HAL waits for transmission to finish before AES starts.
-    if (!print_state(&uart, "Plaintext  ", block)) {
-      return 1;
-    }
-    if (!aes_encrypt_block(aes, block)) {
-      write_text(&uart, "ERROR: AES alert or timeout.\r\n");
-      return 1;
-    }
-    if (!print_state(&uart, "Ciphertext ", block)) {
+    if (!encrypt_message(&uart, aes, line, length)) {
       return 1;
     }
   }

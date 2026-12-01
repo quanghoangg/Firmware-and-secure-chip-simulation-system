@@ -81,7 +81,9 @@ Firmware nằm trong `build/sw/`. Mở terminal thứ hai, thay `N` bằng số 
 python3 -m serial.tools.miniterm /dev/pts/N 115200 --raw
 ```
 
-Tại dấu nhắc `aes>`, nhập tối đa 16 byte văn bản rồi nhấn Enter. Firmware thêm byte `00` ở cuối để đủ một block. Để nhập đúng 16 byte dưới dạng hex, thử `hex:00112233445566778899aabbccddeeff`. Ciphertext của vector này là `69c4e0d86a7b0430d8cdb78070b4c55a`. Dùng `tail -F build/uart0.log` trong thư mục example để theo dõi cùng kết quả.
+Tại dấu nhắc `aes>`, nhập văn bản hoặc dùng `hex:` theo sau là các cặp chữ số hex, rồi nhấn Enter. Giới hạn là 256 byte dữ liệu mỗi dòng. Firmware chia dữ liệu thành các block 16 byte và thêm byte `00` nếu block cuối còn thiếu. Với đầu vào 35 byte, VP sẽ in ba bảng, bắt đầu bằng `Block 1/3`, rồi in một dòng `Ciphertext` chứa kết quả ghép theo thứ tự block.
+
+Thử `hex:00112233445566778899aabbccddeeff` để kiểm tra một block. Ciphertext của vector này là `69c4e0d86a7b0430d8cdb78070b4c55a`. Dùng `tail -F build/uart0.log` trong thư mục example để theo dõi cùng kết quả.
 
 ## Khối AES phần cứng
 
