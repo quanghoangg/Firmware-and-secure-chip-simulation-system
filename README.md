@@ -99,10 +99,28 @@ Chờ `STATUS.IDLE` trước khi cấu hình và ghi cùng một giá trị hai 
 
 VP cấp dữ liệu entropy cố định để mô phỏng. Khóa được nạp qua MMIO, còn giao diện nạp khóa từ key manager được để ở trạng thái không có khóa hợp lệ.
 
+### AES terminal tương tác
+
+Example `aes_terminal` nhận một block plaintext 128-bit dưới dạng 32 ký tự hex qua UART, mã hóa bằng AES-256-ECB rồi in ciphertext ra UART. Từ thư mục gốc repo, build và chạy:
+
+```sh
+cd sw/example/aes_terminal
+cmake --workflow --preset build
+cmake --build build --target run_vp
+```
+
+Kết nối terminal thứ hai tới PTY VP in ra:
+
+```sh
+python3 -m serial.tools.miniterm /dev/pts/N 115200 --raw
+```
+
+Nhập `6bc1bee22e409f96e93d7e117393172a` rồi nhấn Enter. Ciphertext mong đợi là `f3eed1bdb5d2a03c064b5a7e3db181f8`. Chạy test tự động từ thư mục example bằng `ctest --test-dir build --output-on-failure`; test gửi plaintext qua PTY và xác nhận ciphertext trong UART log.
+
 ## Mã nguồn và môi trường
 
 - `hw/` ghép các IP OpenTitan và định nghĩa bản đồ địa chỉ dùng chung.
-- `sw/device/` chứa startup, linker script và cấu hình chip. `sw/drivers/hal/` cung cấp UART HAL trên `dif_uart`. `sw/example/uart_echo/` chứa firmware mẫu.
+- `sw/device/` chứa startup, linker script và cấu hình chip. `sw/drivers/hal/` cung cấp HAL cho UART và AES dựa trên DIF OpenTitan. `sw/example/` có các firmware UART, AES smoke test và AES terminal tương tác.
 - `vp/` chạy clock/reset, nạp ROM và dùng mô hình nối tiếp `uartdpi.sv` của OpenTitan với PTY Linux và tệp log. Khi hàng đợi PTY đầy, log vẫn nhận toàn bộ đầu ra UART.
 - `third_party/opentitan/` chứa RTL, UART DPI, UART DIF và định nghĩa thanh ghi đã sinh. Xem phiên bản nguồn và giấy phép trong [README của phần OpenTitan](third_party/opentitan/README.md).
 - `cmake/` cấu hình VP và LLVM cho firmware RV32. `sw/bin_to_vmem.py` chuyển firmware nhị phân thành ảnh ROM.

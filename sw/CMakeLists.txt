@@ -19,10 +19,14 @@ add_executable(${firmware_target}
   device/startup_honhon.S
   device/system_honhon.c
   drivers/hal/src/honhon_hal_uart.c
+  drivers/hal/src/honhon_hal_aes.c
   "${HONHON_FIRMWARE_SOURCE}"
   "${opentitan_dir}/sw/device/lib/dif/autogen/dif_uart_autogen.c"
+  "${opentitan_dir}/sw/device/lib/dif/autogen/dif_aes_autogen.c"
+  "${opentitan_dir}/sw/device/lib/base/memory.c"
   "${opentitan_dir}/sw/device/lib/base/math.c"
   "${opentitan_dir}/sw/device/lib/dif/dif_uart.c"
+  "${opentitan_dir}/sw/device/lib/dif/dif_aes.c"
 )
 set_target_properties(${firmware_target} PROPERTIES SUFFIX ".elf")
 target_include_directories(${firmware_target} PRIVATE
@@ -35,6 +39,7 @@ target_include_directories(${firmware_target} PRIVATE
 set(riscv_flags -march=rv32imc_zicsr -mabi=ilp32)
 target_compile_options(${firmware_target} PRIVATE
   ${riscv_flags} -Os -ffreestanding -ffunction-sections -fdata-sections)
+target_compile_definitions(${firmware_target} PRIVATE OT_PLATFORM_RV32=1)
 target_link_options(${firmware_target} PRIVATE
   ${riscv_flags} "--ld-path=${HONHON_RISCV_LLD}" -nostdlib -Wl,--gc-sections "-T${generated}/honhon.ld")
 set_property(TARGET ${firmware_target} APPEND PROPERTY LINK_DEPENDS "${generated}/honhon.ld")

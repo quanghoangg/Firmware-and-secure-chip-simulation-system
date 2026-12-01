@@ -48,3 +48,17 @@ if(BUILD_TESTING AND HONHON_FIRMWARE_NAME STREQUAL "uart_echo")
       "$<TARGET_FILE:honhon-vp>")
   set_tests_properties(honhon.uart_echo PROPERTIES TIMEOUT 20)
 endif()
+
+if(BUILD_TESTING AND HONHON_FIRMWARE_NAME STREQUAL "aes_smoketest")
+  add_test(NAME honhon.aes_smoketest
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/aes_smoketest.py"
+      "$<TARGET_FILE:honhon-vp>")
+  set_tests_properties(honhon.aes_smoketest PROPERTIES TIMEOUT 20)
+endif()
+
+if(BUILD_TESTING AND HONHON_FIRMWARE_NAME STREQUAL "aes_terminal")
+  add_test(NAME honhon.aes_terminal
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/aes_terminal.py"
+      "$<TARGET_FILE:honhon-vp>")
+  set_tests_properties(honhon.aes_terminal PROPERTIES TIMEOUT 90)
+endif()
