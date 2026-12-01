@@ -4,6 +4,16 @@ endif()
 if(EXISTS "$ENV{VERILATOR_ROOT}/share/verilator/verilator-config.cmake")
   set(ENV{VERILATOR_ROOT} "$ENV{VERILATOR_ROOT}/share/verilator")
 endif()
+if(NOT "$ENV{VERILATOR_ROOT}" STREQUAL "")
+  if(NOT EXISTS "$ENV{VERILATOR_ROOT}/verilator-config.cmake")
+    message(FATAL_ERROR
+      "VERILATOR_ROOT must contain verilator-config.cmake or share/verilator/verilator-config.cmake: $ENV{VERILATOR_ROOT}")
+  endif()
+  # Use the installation selected by the environment, including on a cached build.
+  set(verilator_DIR "$ENV{VERILATOR_ROOT}" CACHE PATH "Verilator CMake configuration" FORCE)
+  set(VERILATOR_ROOT "$ENV{VERILATOR_ROOT}" CACHE PATH "Verilator runtime directory" FORCE)
+  unset(VERILATOR_BIN CACHE)
+endif()
 find_package(verilator CONFIG REQUIRED HINTS ENV VERILATOR_ROOT)
 
 foreach(name IN ITEMS ROM_BASE ROM_SIZE SRAM_BASE SRAM_SIZE UART0_BASE UART0_SIZE

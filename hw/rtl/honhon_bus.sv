@@ -13,7 +13,7 @@ module honhon_bus (
   tl_d2h_t response;
   localparam int SelectWidth = $clog2(NumDevices + 1);
   // Register the HMAC port to break ready/valid paths through its internal socket.
-  localparam bit [NumDevices-1:0] DevicePass = '{HmacDevice: 1'b0, default: 1'b1};
+  localparam bit [NumDevices-1:0] DevicePass = ~(NumDevices'(1) << HmacDevice);
   logic [SelectWidth-1:0] select_device;
 
   tlul_socket_m1 #(.M(2)) u_arbiter (

@@ -144,3 +144,16 @@ cmake --preset ninja \
   -Dverilator_DIR=/path/to/verilator/share/verilator \
   -DRISCV_TOOLCHAIN_ROOT=/path/to/llvm
 ```
+
+Nếu dùng `source opentitan_env.sh` trước khi build, CMake ưu tiên bản cài tại `VERILATOR_ROOT` và cập nhật đường dẫn Verilator đã lưu trong cache. Giá trị này có thể trỏ tới thư mục cài đặt hoặc thư mục `share/verilator`.
+
+Khi chọn Verilator qua `PATH` mà chưa đặt `VERILATOR_ROOT`, có thể cập nhật cache bằng:
+
+```sh
+vp_verilator_root=$(verilator --getenv VERILATOR_ROOT)
+cmake --preset ninja \
+  -Dverilator_DIR="$vp_verilator_root" \
+  -DVERILATOR_ROOT="$vp_verilator_root" \
+  -U VERILATOR_BIN
+cmake --workflow --preset build
+```
