@@ -63,7 +63,27 @@ ctest --test-dir build --output-on-failure
 
 Bài kiểm tra chờ lời chào trong log, mở PTY, gửi dữ liệu nhị phân và kiểm tra byte trả về ở cả PTY lẫn log.
 
-## AES trên VP
+## Terminal AES-128 trên VP
+
+Example `aes` mã hóa AES-128 ECB bằng khối AES OpenTitan. Firmware khởi tạo `entropy_src → CSRNG → EDN` để cấp dữ liệu cho PRNG nội bộ của AES, nạp khóa minh họa `000102030405060708090a0b0c0d0e0f` qua MMIO, và đọc ciphertext từ `DATA_OUT_0..3`.
+
+Khi build example này, VP theo dõi datapath của AES và ghi bảng state sau `AddRoundKey` vào cùng terminal và log UART. Vòng 0 là phép XOR với khóa ban đầu. Vòng 10 lấy state từ đầu ra cuối của cipher core. Bảng dùng tín hiệu RTL chỉ có trong mô phỏng của example.
+
+```sh
+cd sw/example/aes
+cmake --workflow --preset build
+cmake --build build --target run_vp
+```
+
+Firmware nằm trong `build/sw/`. Mở terminal thứ hai, thay `N` bằng số PTY VP in ra, rồi kết nối qua UART.
+
+```sh
+python3 -m serial.tools.miniterm /dev/pts/N 115200 --raw
+```
+
+Tại dấu nhắc `aes>`, nhập tối đa 16 byte văn bản rồi nhấn Enter. Firmware thêm byte `00` ở cuối để đủ một block. Để nhập đúng 16 byte dưới dạng hex, thử `hex:00112233445566778899aabbccddeeff`. Ciphertext của vector này là `69c4e0d86a7b0430d8cdb78070b4c55a`. Dùng `tail -F build/uart0.log` trong thư mục example để theo dõi cùng kết quả.
+
+## Khối AES phần cứng
 
 AES của OpenTitan nối vào bus TL-UL tại `0x40001000–0x400010ff`. Firmware lấy địa chỉ cơ sở từ `HONHON_AES_BASE` trong `honhon.h`. Header `hw/top/aes_regs.h` cung cấp offset và các trường bit của thanh ghi. Dùng truy cập MMIO 32 bit.
 

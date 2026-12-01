@@ -31,6 +31,10 @@ target_compile_definitions(honhon-vp PRIVATE
   "HONHON_DEFAULT_LOG=\"${CMAKE_BINARY_DIR}/uart0.log\"")
 add_dependencies(honhon-vp honhon_firmware)
 
+if(HONHON_FIRMWARE_NAME STREQUAL "aes")
+  set(aes_trace_arg +define+HONHON_AES_ROUND_TRACE)
+endif()
+
 verilate(honhon-vp
   PREFIX Vvp_top
   TOP_MODULE vp_top
@@ -51,6 +55,7 @@ verilate(honhon-vp
     "${CMAKE_CURRENT_SOURCE_DIR}/rtl/vp_top.sv"
   VERILATOR_ARGS
     ${OPENTITAN_RTL_ARGS}
+    ${aes_trace_arg}
 )
 
 add_custom_target(run_vp
