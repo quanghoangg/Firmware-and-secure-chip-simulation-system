@@ -3,6 +3,9 @@ module honhon_top (
   input logic rst_ni,
   input logic uart_rx_i,
   output logic uart_tx_o,
+  input logic entropy_rng_valid_i,
+  input logic [3:0] entropy_rng_bits_i,
+  output logic entropy_rng_enable_o,
   output logic cpu_fault_o
 );
   import honhon_soc_pkg::*;
@@ -143,19 +146,15 @@ module honhon_top (
     .intr_rx_break_err_o(), .intr_rx_timeout_o(), .intr_rx_parity_err_o()
   );
 
-  edn_pkg::edn_req_t aes_entropy_req;
-  edn_pkg::edn_rsp_t aes_entropy_rsp;
-
-  // The VP provides deterministic, non-FIPS test data in place of an EDN.
-  assign aes_entropy_rsp = '{edn_ack: aes_entropy_req.edn_req,
-                             edn_fips: 1'b0, edn_bus: 32'h12345678};
+  edn_pkg::edn_req_t [NumEdnEndpoints-1:0] entropy_request;
+  edn_pkg::edn_rsp_t [NumEdnEndpoints-1:0] entropy_response;
 
   aes #(.AlertAsyncOn('0)) u_aes (
     .clk_i, .rst_ni, .rst_shadowed_ni(rst_ni),
     .idle_o(), .output_valid_o(), .input_ready_o(),
     .lc_escalate_en_i(lc_ctrl_pkg::Off),
     .clk_edn_i(clk_i), .rst_edn_ni(rst_ni),
-    .edn_o(aes_entropy_req), .edn_i(aes_entropy_rsp),
+    .edn_o(entropy_request[EdnAesEndpoint]), .edn_i(entropy_response[EdnAesEndpoint]),
     .keymgr_key_i(keymgr_dpe_pkg::HW_KEY_REQ_DEFAULT),
     .tl_i(device_request[3]), .tl_o(device_response[3]),
     .alert_rx_i({aes_reg_pkg::NumAlerts{prim_alert_pkg::ALERT_RX_DEFAULT}}), .alert_tx_o()
@@ -167,5 +166,63 @@ module honhon_top (
     .alert_rx_i({hmac_reg_pkg::NumAlerts{prim_alert_pkg::ALERT_RX_DEFAULT}}), .alert_tx_o(),
     .keymgr_key_i(keymgr_dpe_pkg::WIDE_HW_KEY_REQ_DEFAULT),
     .intr_hmac_done_o(), .intr_fifo_empty_o(), .intr_hmac_err_o(), .idle_o()
+  );
+
+  kmac #(.AlertAsyncOn('0)) u_kmac (
+    .clk_i, .rst_ni, .rst_shadowed_ni(rst_ni),
+    .clk_edn_i(clk_i), .rst_edn_ni(rst_ni),
+    .tl_i(device_request[KmacDevice]), .tl_o(device_response[KmacDevice]),
+    .alert_rx_i({kmac_reg_pkg::NumAlerts{prim_alert_pkg::ALERT_RX_DEFAULT}}), .alert_tx_o(),
+    .keymgr_key_i(keymgr_dpe_pkg::HW_KEY_REQ_DEFAULT),
+    .app_i('0), .app_o(),
+    .entropy_o(entropy_request[EdnKmacEndpoint]),
+    .entropy_i(entropy_response[EdnKmacEndpoint]),
+    .lc_escalate_en_i(lc_ctrl_pkg::Off),
+    .intr_kmac_done_o(), .intr_fifo_empty_o(), .intr_kmac_err_o(), .en_masking_o(), .idle_o()
+  );
+
+  entropy_src_pkg::entropy_src_hw_if_req_t entropy_src_request;
+  entropy_src_pkg::entropy_src_hw_if_rsp_t entropy_src_response;
+
+  entropy_src #(.AlertAsyncOn('0)) u_entropy_src (
+    .clk_i, .rst_ni,
+    .tl_i(device_request[EntropySrcDevice]), .tl_o(device_response[EntropySrcDevice]),
+    .rng_fips_o(),
+    .entropy_src_hw_if_i(entropy_src_request), .entropy_src_hw_if_o(entropy_src_response),
+    .entropy_src_rng_enable_o(entropy_rng_enable_o),
+    .entropy_src_rng_valid_i(entropy_rng_valid_i), .entropy_src_rng_bits_i(entropy_rng_bits_i),
+    .entropy_src_xht_valid_o(), .entropy_src_xht_bits_o(), .entropy_src_xht_bit_sel_o(),
+    .entropy_src_xht_health_test_window_o(), .entropy_src_xht_meta_o(),
+    .entropy_src_xht_meta_i(entropy_src_pkg::ENTROPY_SRC_XHT_META_RSP_DEFAULT),
+    .alert_rx_i({entropy_src_reg_pkg::NumAlerts{prim_alert_pkg::ALERT_RX_DEFAULT}}),
+    .alert_tx_o(), .intr_es_entropy_valid_o(), .intr_es_health_test_failed_o(),
+    .intr_es_observe_fifo_ready_o(), .intr_es_fatal_err_o()
+  );
+
+  csrng_pkg::csrng_req_t [csrng_reg_pkg::NumApps-2:0] csrng_request;
+  csrng_pkg::csrng_rsp_t [csrng_reg_pkg::NumApps-2:0] csrng_response;
+
+  for (genvar app = 1; app < csrng_reg_pkg::NumApps - 1; app++) begin : gen_unused_csrng_app
+    assign csrng_request[app] = csrng_pkg::CSRNG_REQ_DEFAULT;
+  end
+
+  csrng #(.AlertAsyncOn('0)) u_csrng (
+    .clk_i, .rst_ni,
+    .tl_i(device_request[CsrngDevice]), .tl_o(device_response[CsrngDevice]),
+    .lc_hw_debug_en_i(lc_ctrl_pkg::Off),
+    .entropy_src_hw_if_o(entropy_src_request), .entropy_src_hw_if_i(entropy_src_response),
+    .csrng_cmd_i(csrng_request), .csrng_cmd_o(csrng_response),
+    .alert_rx_i({csrng_reg_pkg::NumAlerts{prim_alert_pkg::ALERT_RX_DEFAULT}}), .alert_tx_o(),
+    .intr_cs_cmd_req_done_o(), .intr_cs_entropy_req_o(), .intr_cs_hw_inst_exc_o(),
+    .intr_cs_fatal_err_o()
+  );
+
+  edn #(.NumEndPoints(NumEdnEndpoints), .AlertAsyncOn('0)) u_edn (
+    .clk_i, .rst_ni,
+    .tl_i(device_request[EdnDevice]), .tl_o(device_response[EdnDevice]),
+    .edn_i(entropy_request), .edn_o(entropy_response),
+    .csrng_cmd_o(csrng_request[0]), .csrng_cmd_i(csrng_response[0]),
+    .alert_rx_i({edn_reg_pkg::NumAlerts{prim_alert_pkg::ALERT_RX_DEFAULT}}), .alert_tx_o(),
+    .intr_edn_cmd_req_done_o(), .intr_edn_fatal_err_o()
   );
 endmodule

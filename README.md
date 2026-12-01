@@ -1,6 +1,6 @@
 # honhon
 
-honhon là SoC RV32 tối giản với Ibex, TL-UL, ROM, SRAM và nguyên IP UART từ OpenTitan. Firmware mẫu khởi động từ ROM, in lời chào và echo dữ liệu UART. VP là chương trình mô phỏng Verilator chạy trên Linux.
+honhon là SoC RV32 với Ibex, TL-UL, ROM, SRAM và các IP UART, AES, HMAC/SHA-2, KMAC/SHA-3, entropy_src, CSRNG và EDN từ OpenTitan. Firmware mẫu khởi động từ ROM và giao tiếp qua UART. VP là chương trình mô phỏng Verilator chạy trên Linux.
 
 ## Build và chạy
 
@@ -97,7 +97,45 @@ static uint32_t aes_status(void) {
 
 Chờ `STATUS.IDLE` trước khi cấu hình và ghi cùng một giá trị hai lần vào `CTRL_SHADOWED`. Ghi đủ tám word cho mỗi nhóm `KEY_SHARE0` và `KEY_SHARE1`. XOR hai nhóm cho ra khóa. Chờ `STATUS.INPUT_READY` rồi ghi bốn word dữ liệu vào theo thứ tự little-endian. Ở chế độ tự động, AES bắt đầu sau khi nhận đủ bốn word. Chờ `STATUS.OUTPUT_VALID` trước khi đọc cả bốn word kết quả.
 
-VP cấp dữ liệu entropy cố định để mô phỏng. Khóa được nạp qua MMIO, còn giao diện nạp khóa từ key manager được để ở trạng thái không có khóa hợp lệ.
+AES nhận entropy từ EDN. Firmware cần khởi tạo chuỗi entropy_src, CSRNG và EDN trước khi yêu cầu AES reseed PRNG. Khóa được nạp qua MMIO, còn giao diện nạp khóa từ key manager được để ở trạng thái không có khóa hợp lệ.
+
+## KMAC và hệ thống entropy
+
+Các khối được nối vào cùng bus TL-UL và dùng chung clock/reset của SoC. Địa chỉ được khai báo tại `hw/memory_map.cmake`, sinh sang RTL và `honhon.h` cho firmware.
+
+| Khối | Địa chỉ cơ sở | Kích thước | Macro trong `honhon.h` | Header thanh ghi |
+| --- | --- | --- | --- | --- |
+| KMAC/SHA-3 | `0x40004000` | `0x1000` | `HONHON_KMAC_BASE` | `hw/top/kmac_regs.h` |
+| Entropy source | `0x40005000` | `0x100` | `HONHON_ENTROPY_SRC_BASE` | `hw/top/entropy_src_regs.h` |
+| CSRNG | `0x40006000` | `0x100` | `HONHON_CSRNG_BASE` | `hw/top/csrng_regs.h` |
+| EDN | `0x40007000` | `0x80` | `HONHON_EDN_BASE` | `hw/top/edn_regs.h` |
+
+KMAC có cửa sổ `STATE` ở offset `0x400` và `MSG_FIFO` ở offset `0x800`. Cấu hình mặc định bật đầy đủ KMAC và masking. Hai phần của state nằm cách nhau `0x100` byte, cần XOR hai phần để thu được digest. Firmware có thể dùng KMAC, SHA-3, SHAKE và cSHAKE qua giao diện thanh ghi. Các giao diện ứng dụng phần cứng và sideload key được giữ ở trạng thái không có yêu cầu/khóa hợp lệ.
+
+Các khối truyền entropy theo sơ đồ dưới đây.
+
+```text
+Nguồn nhiễu giả lập của VP
+           ↓
+      entropy_src
+           ↓
+         CSRNG ── giao diện phần mềm qua MMIO
+           ↓ ứng dụng phần cứng số 0
+          EDN
+           ├── endpoint 0 → AES
+           └── endpoint 1 → KMAC
+```
+
+Firmware khởi tạo theo thứ tự dưới đây.
+
+1. Cấu hình health tests và conditioner của `entropy_src`, rồi bật `MODULE_ENABLE`.
+2. Bật CSRNG qua `CTRL`. Nếu muốn đọc dữ liệu sinh ra qua MMIO, bật thêm `SW_APP_ENABLE` và gửi các lệnh instantiate/generate qua `CMD_REQ`.
+3. Cấu hình EDN ở chế độ boot, software hoặc auto request rồi bật EDN. Trong auto mode, lập trình `RESEED_CMD`, `GENERATE_CMD`, `MAX_NUM_REQS_BETWEEN_RESEEDS` và gửi instantiate qua `SW_CMD_REQ`.
+4. Với KMAC, ghi hai lần `ENTROPY_CFG_SHADOWED` để chọn EDN mode và tắt entropy boot mode. Chờ `STATUS.ENTROPY_READY` trước khi chạy KMAC dùng khóa. AES có thể yêu cầu reseed qua `TRIGGER.PRNG_RESEED`.
+
+Các trường enable kiểu MuBi4 dùng `0x6` cho true và `0x9` cho false. Các bit và trường cụ thể có macro trong các header tương ứng. Firmware hiện truy cập các khối bằng polling các thanh ghi trạng thái.
+
+VP tạo các mẫu giả ngẫu nhiên 4 bit tại đầu vào RNG của `entropy_src`, còn health tests, conditioner, CSRNG và EDN chạy RTL đầy đủ. Mô hình đầu vào này phục vụ mô phỏng chức năng. Khi kết nối nguồn nhiễu thực, dùng các cổng `entropy_rng_enable_o`, `entropy_rng_valid_i` và `entropy_rng_bits_i` của `honhon_top`.
 
 ## Ví dụ SHA-256
 

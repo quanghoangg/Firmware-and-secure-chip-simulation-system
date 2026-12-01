@@ -12,8 +12,9 @@ module honhon_bus (
   tl_h2d_t request;
   tl_d2h_t response;
   localparam int SelectWidth = $clog2(NumDevices + 1);
-  // Register the HMAC port to break ready/valid paths through its internal socket.
-  localparam bit [NumDevices-1:0] DevicePass = ~(NumDevices'(1) << HmacDevice);
+  // Register the ports with internal TL-UL sockets to break ready/valid paths.
+  localparam bit [NumDevices-1:0] DevicePass =
+      ~((NumDevices'(1) << HmacDevice) | (NumDevices'(1) << KmacDevice));
   logic [SelectWidth-1:0] select_device;
 
   tlul_socket_m1 #(.M(2)) u_arbiter (
@@ -33,6 +34,15 @@ module honhon_bus (
       select_device = SelectWidth'(3);
     end else if (request.a_address >= HmacBase && request.a_address < HmacBase + HmacSize) begin
       select_device = SelectWidth'(HmacDevice);
+    end else if (request.a_address >= KmacBase && request.a_address < KmacBase + KmacSize) begin
+      select_device = SelectWidth'(KmacDevice);
+    end else if (request.a_address >= EntropySrcBase &&
+                 request.a_address < EntropySrcBase + EntropySrcSize) begin
+      select_device = SelectWidth'(EntropySrcDevice);
+    end else if (request.a_address >= CsrngBase && request.a_address < CsrngBase + CsrngSize) begin
+      select_device = SelectWidth'(CsrngDevice);
+    end else if (request.a_address >= EdnBase && request.a_address < EdnBase + EdnSize) begin
+      select_device = SelectWidth'(EdnDevice);
     end else begin
       select_device = SelectWidth'(NumDevices);
     end

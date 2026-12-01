@@ -17,7 +17,8 @@ endif()
 find_package(verilator CONFIG REQUIRED HINTS ENV VERILATOR_ROOT)
 
 foreach(name IN ITEMS ROM_BASE ROM_SIZE SRAM_BASE SRAM_SIZE UART0_BASE UART0_SIZE
-    AES_BASE AES_SIZE HMAC_BASE HMAC_SIZE)
+    AES_BASE AES_SIZE HMAC_BASE HMAC_SIZE KMAC_BASE KMAC_SIZE
+    ENTROPY_SRC_BASE ENTROPY_SRC_SIZE CSRNG_BASE CSRNG_SIZE EDN_BASE EDN_SIZE)
   math(EXPR HONHON_${name}_DEC "${HONHON_${name}}")
 endforeach()
 configure_file(../hw/rtl/honhon_soc_pkg.sv.in honhon_soc_pkg.sv @ONLY)
@@ -37,6 +38,11 @@ verilate(honhon-vp
     "${CMAKE_CURRENT_SOURCE_DIR}/rtl/opentitan.vlt"
     "${HONHON_OPENTITAN_DIR}/hw/ip/aes/lint/aes.vlt"
     "${HONHON_OPENTITAN_DIR}/hw/ip/hmac/lint/hmac.vlt"
+    "${HONHON_OPENTITAN_DIR}/hw/ip/csrng/lint/csrng.vlt"
+    "${HONHON_OPENTITAN_DIR}/hw/ip/kmac/lint/kmac.vlt"
+    "${HONHON_OPENTITAN_DIR}/hw/ip/kmac/lint/sha3.vlt"
+    "${HONHON_OPENTITAN_DIR}/hw/ip/prim/lint/prim_arbiter.vlt"
+    "${HONHON_OPENTITAN_DIR}/hw/ip/prim/lint/prim_sum_tree.vlt"
     ${OPENTITAN_RTL_PACKAGES}
     "${CMAKE_CURRENT_BINARY_DIR}/honhon_soc_pkg.sv"
     "${CMAKE_CURRENT_SOURCE_DIR}/../hw/rtl/honhon_bus.sv"

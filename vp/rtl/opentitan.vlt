@@ -9,3 +9,12 @@ lint_off -rule ALWCOMBORDER -file "*/prim/rtl/prim_leading_one_ppc.sv"
 lint_off -rule UNOPTFLAT -file "*/lowrisc_ibex/rtl/ibex_id_stage.sv"
 lint_off -rule UNOPTFLAT -file "*/lowrisc_ibex/rtl/ibex_controller.sv"
 lint_off -rule UNOPTFLAT -file "*/lowrisc_ibex/rtl/ibex_core.sv"
+
+// Loop indices are int while the selected noise-source bit is two bits wide.
+lint_off -rule WIDTHEXPAND -file "*/entropy_src/rtl/entropy_src_markov_ht.sv" -match "*Operator EQ expects 32 bits*'rng_bit_sel*"
+lint_off -rule WIDTHEXPAND -file "*/entropy_src/rtl/entropy_src_adaptp_ht.sv" -match "*Operator EQ expects 32 bits*'rng_bit_sel*"
+lint_off -rule WIDTHEXPAND -file "*/entropy_src/rtl/entropy_src_repcnt_ht.sv" -match "*Operator EQ expects 32 bits*'rng_bit_sel*"
+lint_off -rule WIDTHEXPAND -file "*/entropy_src/rtl/entropy_src_core.sv" -match "*Operator EQ expects 32 bits*'rng_bit_sel*"
+// KMAC word counters use narrower fields than the integer comparison/division.
+lint_off -rule WIDTHEXPAND -file "*/kmac/rtl/kmac_staterdwr.sv" -match "*Operator LT expects 32 bits on the LHS*"
+lint_off -rule WIDTHTRUNC -file "*/kmac/rtl/kmac_app.sv" -match "*Operator ASSIGN expects 5 bits*DIV generates 32 bits*"

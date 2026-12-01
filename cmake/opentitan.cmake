@@ -8,6 +8,10 @@ set(_ibex "hw/vendor/lowrisc_ibex/rtl")
 set(_uart "hw/ip/uart/rtl")
 set(_aes "hw/ip/aes/rtl")
 set(_hmac "hw/ip/hmac/rtl")
+set(_kmac "hw/ip/kmac/rtl")
+set(_entropy_src "hw/ip/entropy_src/rtl")
+set(_csrng "hw/ip/csrng/rtl")
+set(_edn "hw/ip/edn/rtl")
 
 # Packages are compiled in dependency order. Verilator resolves RTL modules
 # from the same IP directories below as it elaborates the design.
@@ -31,10 +35,17 @@ set(_packages
   "hw/ip/lc_ctrl/rtl/lc_ctrl_state_pkg.sv"
   "hw/ip/lc_ctrl/rtl/lc_ctrl_reg_pkg.sv"
   "hw/ip/lc_ctrl/rtl/lc_ctrl_pkg.sv"
-  "hw/ip/entropy_src/rtl/entropy_src_pkg.sv"
-  "hw/ip/csrng/rtl/csrng_reg_pkg.sv"
-  "hw/ip/csrng/rtl/csrng_pkg.sv"
-  "hw/ip/edn/rtl/edn_pkg.sv"
+  "${_kmac}/sha3_pkg.sv"
+  "${_kmac}/kmac_pkg.sv"
+  "${_kmac}/kmac_reg_pkg.sv"
+  "${_entropy_src}/entropy_src_pkg.sv"
+  "${_entropy_src}/entropy_src_reg_pkg.sv"
+  "${_entropy_src}/entropy_src_ack_sm_pkg.sv"
+  "${_entropy_src}/entropy_src_main_sm_pkg.sv"
+  "${_csrng}/csrng_reg_pkg.sv"
+  "${_csrng}/csrng_pkg.sv"
+  "${_edn}/edn_pkg.sv"
+  "${_edn}/edn_reg_pkg.sv"
   "hw/ip/keymgr_dpe/rtl/keymgr_dpe_reg_pkg.sv"
   "hw/ip/keymgr_dpe/rtl/keymgr_dpe_pkg.sv"
   "${_aes}/aes_reg_pkg.sv"
@@ -46,7 +57,8 @@ set(_packages
 )
 list(TRANSFORM _packages PREPEND "${HONHON_OPENTITAN_DIR}/")
 set(OPENTITAN_RTL_PACKAGES ${_packages})
-foreach(directory IN ITEMS "${_prim}" "${_generic}" "${_tlul}" "${_ibex}" "${_uart}" "${_aes}" "${_hmac}")
+foreach(directory IN ITEMS "${_prim}" "${_generic}" "${_tlul}" "${_ibex}" "${_uart}"
+    "${_aes}" "${_hmac}" "${_kmac}" "${_entropy_src}" "${_csrng}" "${_edn}")
   list(APPEND OPENTITAN_RTL_ARGS -y "${HONHON_OPENTITAN_DIR}/${directory}"
     "-I${HONHON_OPENTITAN_DIR}/${directory}")
 endforeach()
