@@ -4,10 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-typedef enum {
-  HAL_OK,
-  HAL_ERROR,
-} HAL_StatusTypeDef;
+#include "honhon_hal_def.h"
 
 typedef struct {
   uintptr_t Instance;

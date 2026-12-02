@@ -18,6 +18,12 @@ configure_file(device/dt_uart.h "${generated}/hw/top/dt/uart.h" COPYONLY)
 add_executable(${firmware_target}
   device/startup_honhon.S
   device/system_honhon.c
+  drivers/hal/src/honhon_hal_aes.c
+  drivers/hal/src/honhon_hal_csrng.c
+  drivers/hal/src/honhon_hal_edn.c
+  drivers/hal/src/honhon_hal_entropy_src.c
+  drivers/hal/src/honhon_hal_hmac.c
+  drivers/hal/src/honhon_hal_kmac.c
   drivers/hal/src/honhon_hal_uart.c
   "${HONHON_FIRMWARE_SOURCE}"
   "${opentitan_dir}/sw/device/lib/dif/autogen/dif_uart_autogen.c"

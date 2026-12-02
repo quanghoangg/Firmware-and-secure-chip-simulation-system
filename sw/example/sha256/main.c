@@ -1,16 +1,10 @@
 #include <stdbool.h>
 
 #include "honhon.h"
+#include "honhon_hal_hmac.h"
 #include "honhon_hal_uart.h"
-#include "hw/top/hmac_regs.h"
-#include "sw/device/lib/base/mmio.h"
 
-enum {
-  kDigestWords = 8,
-  kHexCharsPerWord = 8,
-  kPollLimit = 10000,
-  kLineCapacity = 1024,
-};
+enum { kLineCapacity = 1024 };
 
 typedef enum {
   kLineReady,
@@ -92,50 +86,13 @@ static LineResult read_line(const UART_HandleTypeDef *uart, uint8_t *line,
   return kLineUartError;
 }
 
-static bool sha256(mmio_region_t hmac, const uint8_t *message, size_t length,
-                    uint32_t digest[kDigestWords]) {
-  const uint32_t done = 1u << HMAC_INTR_STATE_HMAC_DONE_BIT;
-  const uint32_t error = 1u << HMAC_INTR_STATE_HMAC_ERR_BIT;
-  uint32_t config = bitfield_field32_write(HMAC_CFG_REG_RESVAL, HMAC_CFG_DIGEST_SIZE_FIELD,
-                                          HMAC_CFG_DIGEST_SIZE_VALUE_SHA2_256);
-  config |= 1u << HMAC_CFG_SHA_EN_BIT;
-
-  // Disable SHA between messages to clear the digest from the previous hash.
-  mmio_region_write32(hmac, HMAC_CFG_REG_OFFSET, HMAC_CFG_REG_RESVAL);
-  mmio_region_write32(hmac, HMAC_INTR_STATE_REG_OFFSET, done | error);
-  mmio_region_write32(hmac, HMAC_CFG_REG_OFFSET, config);
-  mmio_region_write32(hmac, HMAC_CMD_REG_OFFSET, 1u << HMAC_CMD_HASH_START_BIT);
-  for (size_t i = 0; i < length; ++i) {
-    // The TL-UL FIFO interface stalls writes while its input packer is full.
-    mmio_region_write8(hmac, HMAC_MSG_FIFO_REG_OFFSET, message[i]);
-  }
-  mmio_region_write32(hmac, HMAC_CMD_REG_OFFSET, 1u << HMAC_CMD_HASH_PROCESS_BIT);
-
-  for (unsigned i = 0; i < kPollLimit; ++i) {
-    const uint32_t state = mmio_region_read32(hmac, HMAC_INTR_STATE_REG_OFFSET);
-    if ((state & error) != 0) {
-      return false;
-    }
-    if ((state & done) != 0) {
-      for (size_t word = 0; word < kDigestWords; ++word) {
-        digest[word] = mmio_region_read32(hmac, HMAC_DIGEST_0_REG_OFFSET + word * 4);
-      }
-      mmio_region_write32(hmac, HMAC_INTR_STATE_REG_OFFSET, done);
-      return true;
-    }
-  }
-  return false;
-}
-
 static HAL_StatusTypeDef print_digest(const UART_HandleTypeDef *uart,
-                                      const uint32_t digest[kDigestWords]) {
+                                      const uint8_t digest[HAL_HMAC_SHA256]) {
   static const uint8_t hex[] = "0123456789abcdef";
-  uint8_t output[kDigestWords * kHexCharsPerWord];
-  for (size_t word = 0; word < kDigestWords; ++word) {
-    for (size_t ch = 0; ch < kHexCharsPerWord; ++ch) {
-      const unsigned shift = 4 * (kHexCharsPerWord - 1 - ch);
-      output[word * kHexCharsPerWord + ch] = hex[(digest[word] >> shift) & 0xfu];
-    }
+  uint8_t output[2 * HAL_HMAC_SHA256];
+  for (size_t i = 0; i < HAL_HMAC_SHA256; ++i) {
+    output[2 * i] = hex[digest[i] >> 4];
+    output[2 * i + 1] = hex[digest[i] & 0xfu];
   }
   if (write_text(uart, "SHA-256 = ") != HAL_OK ||
       HAL_UART_Transmit(uart, output, sizeof(output)) != HAL_OK) {
@@ -160,7 +117,7 @@ int main(void) {
 
   uint8_t line[kLineCapacity];
   bool skip_lf = false;
-  const mmio_region_t hmac = mmio_region_from_addr(HONHON_HMAC_BASE);
+  const HMAC_HandleTypeDef hmac = {.Instance = HONHON_HMAC_BASE};
   while (true) {
     size_t length;
     const LineResult result = read_line(&uart, line, &length, &skip_lf);
@@ -172,8 +129,8 @@ int main(void) {
         return 1;
       }
     } else {
-      uint32_t digest[kDigestWords];
-      if (!sha256(hmac, line, length, digest)) {
+      uint8_t digest[HAL_HMAC_SHA256];
+      if (HAL_HMAC_Hash(&hmac, HAL_HMAC_SHA256, line, length, digest) != HAL_OK) {
         write_text(&uart, "ERROR: SHA-256 error or timeout. Restart VP.\r\n");
         return 1;
       }

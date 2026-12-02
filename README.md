@@ -65,7 +65,7 @@ Bài kiểm tra chờ lời chào trong log, mở PTY, gửi dữ liệu nhị p
 
 ## Terminal AES-128 trên VP
 
-Example `aes` mã hóa AES-128 ECB bằng khối AES OpenTitan. Firmware khởi tạo `entropy_src → CSRNG → EDN` để cấp dữ liệu cho PRNG nội bộ của AES, nạp khóa minh họa `000102030405060708090a0b0c0d0e0f` qua MMIO, và đọc ciphertext từ `DATA_OUT_0..3`.
+Example `aes` mã hóa AES-128 ECB bằng khối AES OpenTitan. Firmware gọi HAL khởi tạo `entropy_src → CSRNG → EDN`, gọi `HAL_AES_Init()` với khóa minh họa `000102030405060708090a0b0c0d0e0f`, rồi gọi `HAL_AES_ProcessBlock()` cho từng block. Driver nạp dữ liệu qua MMIO và đọc ciphertext từ `DATA_OUT_0..3`.
 
 Khi build example này, VP theo dõi datapath của AES và ghi bảng state sau `AddRoundKey` vào cùng terminal và log UART. Vòng 0 là phép XOR với khóa ban đầu. Vòng 10 lấy state từ đầu ra cuối của cipher core. Bảng dùng tín hiệu RTL chỉ có trong mô phỏng của example.
 
@@ -161,7 +161,7 @@ VP tạo các mẫu giả ngẫu nhiên 4 bit tại đầu vào RNG của `entro
 
 ## Ví dụ SHA-256
 
-Example `sha256` nhận một dòng văn bản qua UART rồi băm bằng khối HMAC của OpenTitan ở chế độ SHA-256. Khối HMAC nằm tại `0x40002000`, dùng `HONHON_HMAC_BASE` và `hw/top/hmac_regs.h`.
+Example `sha256` nhận một dòng văn bản qua UART rồi gọi `HAL_HMAC_Hash()` ở chế độ SHA-256. Driver dùng `hw/top/hmac_regs.h` để điều khiển khối HMAC của OpenTitan tại `0x40002000`.
 
 Từ thư mục gốc của repo, build và chạy VP:
 
@@ -189,10 +189,25 @@ sha256>
 
 Chạy `ctest --test-dir build --output-on-failure` từ thư mục example để kiểm tra chuỗi rỗng, UTF-8, nhiều lần băm, các độ dài quanh biên khối SHA-256 và giới hạn dòng nhập.
 
+## Driver HAL
+
+Driver dùng handle có trường `Instance` chứa địa chỉ IP và các hàm `HAL_*`, cùng kiểu với UART. Các API polling trả `HAL_OK`, `HAL_ERROR` hoặc `HAL_TIMEOUT`. Header công khai nằm trong `sw/drivers/hal/include/`.
+
+| Driver | Chức năng |
+| --- | --- |
+| [AES](sw/drivers/hal/include/honhon_hal_aes.h) | Mã hóa và giải mã block 16 byte với khóa 128, 192 hoặc 256 bit trong ECB, CBC, CFB, OFB và CTR. Có API reseed và xóa khóa, IV và dữ liệu trong phần cứng. |
+| [HMAC](sw/drivers/hal/include/honhon_hal_hmac.h) | SHA-256, SHA-384, SHA-512 và HMAC dùng các hàm băm đó |
+| [KMAC](sw/drivers/hal/include/honhon_hal_kmac.h) | SHA3-224/256/384/512, SHAKE128/256 và KMAC128/256 |
+| [Entropy source](sw/drivers/hal/include/honhon_hal_entropy_src.h) | Bật bộ điều hòa và chọn đường cấp seed cho CSRNG hoặc đọc seed 384 bit qua MMIO |
+| [CSRNG](sw/drivers/hal/include/honhon_hal_csrng.h) | Bật CSRNG, khởi tạo, reseed, sinh dữ liệu và giải phóng instance phần mềm |
+| [EDN](sw/drivers/hal/include/honhon_hal_edn.h) | Cấu hình auto-request, số block mỗi lệnh Generate và chu kỳ reseed |
+
+Để cấp entropy cho AES hoặc KMAC, khởi tạo lần lượt `HAL_ENTROPY_SRC_Init()`, `HAL_CSRNG_Init()` và `HAL_EDN_Init()` trước khi gọi hàm khởi tạo của AES hoặc KMAC.
+
 ## Mã nguồn và môi trường
 
 - `hw/` ghép các IP OpenTitan và định nghĩa bản đồ địa chỉ dùng chung.
-- `sw/device/` chứa startup, linker script và cấu hình chip. `sw/drivers/hal/` cung cấp UART HAL trên `dif_uart`. `sw/example/uart_echo/` chứa firmware mẫu.
+- `sw/device/` chứa startup, linker script và cấu hình chip. `sw/drivers/hal/` chứa các driver HAL dùng chung, gồm UART HAL trên `dif_uart`. `sw/example/` chứa các firmware mẫu.
 - `vp/` chạy clock/reset, nạp ROM và dùng mô hình nối tiếp `uartdpi.sv` của OpenTitan với PTY Linux và tệp log. Khi hàng đợi PTY đầy, log vẫn nhận toàn bộ đầu ra UART.
 - `third_party/opentitan/` chứa RTL, UART DPI, UART DIF và định nghĩa thanh ghi đã sinh. Xem phiên bản nguồn và giấy phép trong [README của phần OpenTitan](third_party/opentitan/README.md).
 - `cmake/` cấu hình VP và LLVM cho firmware RV32. `sw/bin_to_vmem.py` chuyển firmware nhị phân thành ảnh ROM.
