@@ -212,6 +212,24 @@ kmac> abc
 KMAC128 = 8d86ee7dad69c94a1413222da3d1a9dcfb9757ccd5b6f4aa81086c9cc6305b0e
 ```
 
+## Ví dụ entropy_src
+
+Example `entropy_src` đọc seed trực tiếp từ phần cứng qua MMIO. Firmware đặt `RouteToSoftware = true` khi gọi `HAL_ENTROPY_SRC_Init()`. Mỗi lần đọc, `HAL_ENTROPY_SRC_ReadSeed()` đợi `INTR_STATE.ES_ENTROPY_VALID`, đọc 12 word từ cùng thanh ghi `ENTROPY_DATA` rồi xóa cờ báo dữ liệu.
+
+```sh
+cd sw/example/entropy_src
+cmake --workflow --preset build
+cmake --build build --target run_vp
+```
+
+Mở terminal thứ hai và thay `N` bằng số PTY VP in ra.
+
+```sh
+python3 -m serial.tools.miniterm /dev/pts/N 115200 --raw
+```
+
+Firmware tự in một dòng `Seed (384 bits)` lúc khởi động. Mỗi lần nhấn Enter tại `entropy>`, firmware đọc seed kế tiếp và in 12 word 32 bit theo thứ tự đọc thanh ghi. Log nằm trong `build/uart0.log`. Trong VP, RTL `entropy_src` xử lý các mẫu giả ngẫu nhiên do nguồn mô phỏng cung cấp.
+
 ## Driver HAL
 
 Driver dùng handle có trường `Instance` chứa địa chỉ IP và các hàm `HAL_*`, cùng kiểu với UART. Các API polling trả `HAL_OK`, `HAL_ERROR` hoặc `HAL_TIMEOUT`. Header công khai nằm trong `sw/drivers/hal/include/`.
