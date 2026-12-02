@@ -189,6 +189,29 @@ sha256>
 
 Chạy `ctest --test-dir build --output-on-failure` từ thư mục example để kiểm tra chuỗi rỗng, UTF-8, nhiều lần băm, các độ dài quanh biên khối SHA-256 và giới hạn dòng nhập.
 
+## Ví dụ KMAC128
+
+Example `kmac` tính tag KMAC128 dài 32 byte bằng khối KMAC OpenTitan. Firmware dùng các driver HAL để khởi tạo `entropy_src → CSRNG → EDN → KMAC`, rồi chạy vector số 1 trong bộ ví dụ của NIST. Sau khi in `NIST KMAC128 self-test PASS`, firmware nhận từng dòng văn bản qua UART và in tag dạng hex. [Vector kiểm thử KMAC của NIST](https://csrc.nist.gov/CSRC/media/Projects/Cryptographic-Standards-and-Guidelines/documents/examples/KMAC_samples.pdf)
+
+```sh
+cd sw/example/kmac
+cmake --workflow --preset build
+cmake --build build --target run_vp
+```
+
+Mở terminal thứ hai và thay `N` bằng số PTY VP in ra.
+
+```sh
+python3 -m serial.tools.miniterm /dev/pts/N 115200 --raw
+```
+
+Tại `kmac>`, nhập tối đa 256 byte văn bản rồi nhấn Enter. Example dùng khóa minh họa công khai gồm các byte từ `40` đến `5f` và chuỗi tùy biến rỗng. Thử nhập `abc`, rồi `abd` để xem tag thay đổi. Mỗi tag cũng xuất hiện trong `build/uart0.log`.
+
+```text
+kmac> abc
+KMAC128 = 8d86ee7dad69c94a1413222da3d1a9dcfb9757ccd5b6f4aa81086c9cc6305b0e
+```
+
 ## Driver HAL
 
 Driver dùng handle có trường `Instance` chứa địa chỉ IP và các hàm `HAL_*`, cùng kiểu với UART. Các API polling trả `HAL_OK`, `HAL_ERROR` hoặc `HAL_TIMEOUT`. Header công khai nằm trong `sw/drivers/hal/include/`.
