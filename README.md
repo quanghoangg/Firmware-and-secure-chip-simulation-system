@@ -230,6 +230,27 @@ python3 -m serial.tools.miniterm /dev/pts/N 115200 --raw
 
 Firmware tự in một dòng `Seed (384 bits)` lúc khởi động. Mỗi lần nhấn Enter tại `entropy>`, firmware đọc seed kế tiếp và in 12 word 32 bit theo thứ tự đọc thanh ghi. Log nằm trong `build/uart0.log`. Trong VP, RTL `entropy_src` xử lý các mẫu giả ngẫu nhiên do nguồn mô phỏng cung cấp.
 
+## Ví dụ CSRNG
+
+Example `csrng` sinh số giả ngẫu nhiên bằng CSRNG của OpenTitan. Khi khởi động, firmware cấu hình `ENTROPY_SRC` cấp seed 384 bit cho CSRNG qua phần cứng (`RouteToSoftware = false`). Firmware bật giao diện lệnh cho CPU (`EnableSoftwareApp = true`), gọi `HAL_CSRNG_Instantiate()` để khởi tạo trạng thái từ seed, rồi gọi `HAL_CSRNG_Generate()` để in block 128 bit đầu tiên.
+
+Mở terminal ở thư mục gốc của repo rồi chạy các lệnh sau.
+
+```sh
+source ./opentitan_env.sh
+cd sw/example/csrng
+cmake --workflow --preset build
+cmake --build build --target run_vp
+```
+
+Mở terminal thứ hai trên cùng máy và thay `N` bằng số PTY mà VP vừa in.
+
+```sh
+python3 -m serial.tools.miniterm /dev/pts/N 115200 --raw
+```
+
+Nhấn **Enter** tại `csrng>` để sinh block tiếp theo từ trạng thái hiện tại. Dòng `Random (128 bits)` gồm bốn word 32 bit theo thứ tự CPU đọc thanh ghi `GENBITS`. Nhấn riêng phím **r** để gọi `HAL_CSRNG_Reseed()`. Khi thấy `Reseeded from ENTROPY_SRC.`, nhấn **Enter** để sinh block từ trạng thái vừa cập nhật. Có thể xem lại toàn bộ đầu ra ở `build/uart0.log`.
+
 ## Driver HAL
 
 Driver dùng handle có trường `Instance` chứa địa chỉ IP và các hàm `HAL_*`, cùng kiểu với UART. Các API polling trả `HAL_OK`, `HAL_ERROR` hoặc `HAL_TIMEOUT`. Header công khai nằm trong `sw/drivers/hal/include/`.
