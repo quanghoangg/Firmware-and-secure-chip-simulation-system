@@ -1,0 +1,25 @@
+#ifndef CCCD_DEVICE_H_
+#define CCCD_DEVICE_H_
+
+#include <stdint.h>
+
+#define CCCD_UART0_BASE ((uintptr_t)@CCCD_UART0_BASE@u)
+#define CCCD_AES_BASE ((uintptr_t)@CCCD_AES_BASE@u)
+#define CCCD_AES_SIZE @CCCD_AES_SIZE@u
+#define CCCD_HMAC_BASE ((uintptr_t)@CCCD_HMAC_BASE@u)
+#define CCCD_HMAC_SIZE @CCCD_HMAC_SIZE@u
+#define CCCD_KMAC_BASE ((uintptr_t)@CCCD_KMAC_BASE@u)
+#define CCCD_KMAC_SIZE @CCCD_KMAC_SIZE@u
+#define CCCD_ENTROPY_SRC_BASE ((uintptr_t)@CCCD_ENTROPY_SRC_BASE@u)
+#define CCCD_ENTROPY_SRC_SIZE @CCCD_ENTROPY_SRC_SIZE@u
+#define CCCD_CSRNG_BASE ((uintptr_t)@CCCD_CSRNG_BASE@u)
+#define CCCD_CSRNG_SIZE @CCCD_CSRNG_SIZE@u
+#define CCCD_EDN_BASE ((uintptr_t)@CCCD_EDN_BASE@u)
+#define CCCD_EDN_SIZE @CCCD_EDN_SIZE@u
+#define CCCD_CLOCK_HZ @CCCD_CLOCK_HZ@u
+#define CCCD_UART_BAUD @CCCD_UART_BAUD@u
+
+extern uint32_t SystemCoreClock;
+void SystemInit(void);
+
+#endif

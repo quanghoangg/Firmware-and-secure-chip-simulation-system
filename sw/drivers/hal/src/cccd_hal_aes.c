@@ -1,6 +1,6 @@
-#include "honhon_hal_aes.h"
+#include "cccd_hal_aes.h"
 
-#include "honhon_hal_internal.h"
+#include "cccd_hal_internal.h"
 #include "hw/top/aes_regs.h"
 
 static HAL_StatusTypeDef wait_aes(mmio_region_t region, unsigned bit) {

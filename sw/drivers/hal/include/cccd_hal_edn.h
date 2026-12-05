@@ -1,9 +1,9 @@
-#ifndef HONHON_HAL_EDN_H_
-#define HONHON_HAL_EDN_H_
+#ifndef CCCD_HAL_EDN_H_
+#define CCCD_HAL_EDN_H_
 
 #include <stdint.h>
 
-#include "honhon_hal_def.h"
+#include "cccd_hal_def.h"
 
 typedef struct {
   uintptr_t Instance;

@@ -1,6 +1,6 @@
-#include "honhon_hal_entropy_src.h"
+#include "cccd_hal_entropy_src.h"
 
-#include "honhon_hal_internal.h"
+#include "cccd_hal_internal.h"
 #include "hw/top/entropy_src_regs.h"
 #include "sw/device/lib/base/multibits.h"
 

@@ -7,8 +7,8 @@ import sys
 from tempfile import TemporaryDirectory
 from time import monotonic, sleep
 
-BANNER = b"Hello from honhon\r\n"
-PAYLOAD = b"UART echo on honhon!\r\x00\x80\xff"
+BANNER = b"Hello from cccd\r\n"
+PAYLOAD = b"UART echo on cccd!\r\x00\x80\xff"
 
 
 def read_until(fd, pattern, deadline):
@@ -37,7 +37,7 @@ def check_log(path, expected, deadline):
 
 
 def main():
-    with TemporaryDirectory(prefix="honhon-uart-") as scratch:
+    with TemporaryDirectory(prefix="cccd-uart-") as scratch:
         log = Path(scratch) / "uart0.log"
         with subprocess.Popen(
             [sys.argv[1], "--uart-log", str(log)],

@@ -1,7 +1,7 @@
 #include <stdbool.h>
 
-#include "honhon.h"
-#include "honhon_hal_uart.h"
+#include "cccd.h"
+#include "cccd_hal_uart.h"
 
 enum { kLineCapacity = 80 };
 
@@ -64,20 +64,20 @@ static HAL_StatusTypeDef run_command(const UART_HandleTypeDef *uart, char *line)
     return write_text(uart, "\x1b[2J\x1b[H");
   }
   if (text_equal(line, "info")) {
-    return write_text(uart, "honhon RV32 on VP, UART0\r\n");
+    return write_text(uart, "cccd RV32 on VP, UART0\r\n");
   }
   return write_text(uart, "Unknown command. Type help.\r\n");
 }
 
 int main(void) {
   const UART_HandleTypeDef console = {
-      .Instance = HONHON_UART0_BASE,
+      .Instance = CCCD_UART0_BASE,
       .ClockHz = SystemCoreClock,
-      .BaudRate = HONHON_UART_BAUD,
+      .BaudRate = CCCD_UART_BAUD,
   };
-  static const char prompt[] = "honhon> ";
+  static const char prompt[] = "cccd> ";
   if (HAL_UART_Init(&console) != HAL_OK ||
-      write_text(&console, "honhon UART terminal\r\n"
+      write_text(&console, "cccd UART terminal\r\n"
                            "Type help for commands.\r\n") != HAL_OK ||
       write_text(&console, prompt) != HAL_OK) {
     return 1;

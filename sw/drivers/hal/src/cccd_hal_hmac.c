@@ -1,6 +1,6 @@
-#include "honhon_hal_hmac.h"
+#include "cccd_hal_hmac.h"
 
-#include "honhon_hal_internal.h"
+#include "cccd_hal_internal.h"
 #include "hw/top/hmac_regs.h"
 
 static uint32_t digest_size(HMAC_AlgorithmTypeDef algorithm) {

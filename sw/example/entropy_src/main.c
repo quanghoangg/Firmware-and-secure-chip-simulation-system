@@ -1,6 +1,6 @@
-#include "honhon.h"
-#include "honhon_hal_entropy_src.h"
-#include "honhon_hal_uart.h"
+#include "cccd.h"
+#include "cccd_hal_entropy_src.h"
+#include "cccd_hal_uart.h"
 
 static HAL_StatusTypeDef write_text(const UART_HandleTypeDef *uart, const char *text) {
   size_t length = 0;
@@ -50,12 +50,12 @@ static HAL_StatusTypeDef wait_for_enter(const UART_HandleTypeDef *uart, bool *sk
 
 int main(void) {
   const UART_HandleTypeDef uart = {
-      .Instance = HONHON_UART0_BASE,
+      .Instance = CCCD_UART0_BASE,
       .ClockHz = SystemCoreClock,
-      .BaudRate = HONHON_UART_BAUD,
+      .BaudRate = CCCD_UART_BAUD,
   };
   const ENTROPY_SRC_HandleTypeDef entropy = {
-      .Instance = HONHON_ENTROPY_SRC_BASE,
+      .Instance = CCCD_ENTROPY_SRC_BASE,
       .RouteToSoftware = true,
   };
   if (HAL_UART_Init(&uart) != HAL_OK ||

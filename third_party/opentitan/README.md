@@ -1,4 +1,4 @@
-# OpenTitan sources used by honhon
+# OpenTitan sources used by cccd
 
 These files come from [lowRISC OpenTitan at revision `e852312`](https://github.com/lowRISC/opentitan/tree/e852312af4e29bda9b84c673545400e5fd00e23b). They include the AES, HMAC, KMAC, entropy source, CSRNG, EDN and UART RTL, the UART DPI model and DIF, and register headers for the RV32 firmware. The Ibex RTL comes from the same OpenTitan revision, which imports Ibex at `7a4697f578c67c550fcad5e5e3078415e1f088d7`.
 

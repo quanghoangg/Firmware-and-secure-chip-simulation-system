@@ -1,4 +1,4 @@
-get_filename_component(HONHON_OPENTITAN_DIR
+get_filename_component(CCCD_OPENTITAN_DIR
   "${CMAKE_CURRENT_LIST_DIR}/../third_party/opentitan" ABSOLUTE)
 
 set(_prim "hw/ip/prim/rtl")
@@ -55,11 +55,11 @@ set(_packages
   "${_ibex}/ibex_pkg.sv"
   "${_ibex}/ibex_cheriot_pkg.sv"
 )
-list(TRANSFORM _packages PREPEND "${HONHON_OPENTITAN_DIR}/")
+list(TRANSFORM _packages PREPEND "${CCCD_OPENTITAN_DIR}/")
 set(OPENTITAN_RTL_PACKAGES ${_packages})
 foreach(directory IN ITEMS "${_prim}" "${_generic}" "${_tlul}" "${_ibex}" "${_uart}"
     "${_aes}" "${_hmac}" "${_kmac}" "${_entropy_src}" "${_csrng}" "${_edn}")
-  list(APPEND OPENTITAN_RTL_ARGS -y "${HONHON_OPENTITAN_DIR}/${directory}"
-    "-I${HONHON_OPENTITAN_DIR}/${directory}")
+  list(APPEND OPENTITAN_RTL_ARGS -y "${CCCD_OPENTITAN_DIR}/${directory}"
+    "-I${CCCD_OPENTITAN_DIR}/${directory}")
 endforeach()
-list(APPEND OPENTITAN_RTL_ARGS "-I${HONHON_OPENTITAN_DIR}/hw/dv/sv/dv_utils" +libext+.sv)
+list(APPEND OPENTITAN_RTL_ARGS "-I${CCCD_OPENTITAN_DIR}/hw/dv/sv/dv_utils" +libext+.sv)

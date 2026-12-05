@@ -3,7 +3,7 @@ module vp_top (
   input logic rst_ni,
   output logic cpu_fault_o
 );
-  import honhon_soc_pkg::*;
+  import cccd_soc_pkg::*;
 
   logic uart_rx, uart_tx;
   logic entropy_rng_enable;
@@ -16,7 +16,7 @@ module vp_top (
     else if (entropy_rng_enable) entropy_rng_bits <= 4'($urandom);
   end
 
-  honhon_top u_chip (
+  cccd_top u_chip (
     .clk_i, .rst_ni, .cpu_fault_o,
     .uart_rx_i(uart_rx), .uart_tx_o(uart_tx),
     .entropy_rng_enable_o(entropy_rng_enable),
@@ -28,11 +28,11 @@ module vp_top (
     .tx_o(uart_rx), .rx_i(uart_tx)
   );
 
-`ifdef HONHON_AES_ROUND_TRACE
+`ifdef CCCD_AES_ROUND_TRACE
   import "DPI-C" function int uartdpi_write(input chandle ctx, input int data);
 
   // Observe the masked cipher datapath in the AES example VP only.
-  `define HONHON_AES_CIPHER u_chip.u_aes.u_aes_core.u_aes_cipher_core
+  `define CCCD_AES_CIPHER u_chip.u_aes.u_aes_core.u_aes_cipher_core
   logic [3:0] aes_round;
 
   function automatic void write_trace(input string message);
@@ -45,8 +45,8 @@ module vp_top (
     logic [127:0] state;
     logic [127:0] hex_order;
     // XOR the two shares and print the state in the AES input byte order.
-    state = aes_pkg::aes_transpose(`HONHON_AES_CIPHER.state_o[0] ^
-                                  `HONHON_AES_CIPHER.state_o[1]);
+    state = aes_pkg::aes_transpose(`CCCD_AES_CIPHER.state_o[0] ^
+                                  `CCCD_AES_CIPHER.state_o[1]);
     for (int i = 0; i < 16; ++i) begin
       hex_order[127 - 8*i -: 8] = state[8*i +: 8];
     end
@@ -57,34 +57,34 @@ module vp_top (
   always @(posedge clk_i or negedge rst_ni) begin
     if (!rst_ni) begin
       aes_round <= '0;
-    end else if (`HONHON_AES_CIPHER.state_we == aes_pkg::SP2V_HIGH &&
-                 `HONHON_AES_CIPHER.state_sel == aes_pkg::STATE_INIT) begin
+    end else if (`CCCD_AES_CIPHER.state_we == aes_pkg::SP2V_HIGH &&
+                 `CCCD_AES_CIPHER.state_sel == aes_pkg::STATE_INIT) begin
       aes_round <= '0;
-    end else if (`HONHON_AES_CIPHER.crypt_o == aes_pkg::SP2V_HIGH &&
-                 `HONHON_AES_CIPHER.op_i == aes_pkg::CIPH_FWD &&
-                 `HONHON_AES_CIPHER.key_len_i == aes_pkg::AES_128 &&
+    end else if (`CCCD_AES_CIPHER.crypt_o == aes_pkg::SP2V_HIGH &&
+                 `CCCD_AES_CIPHER.op_i == aes_pkg::CIPH_FWD &&
+                 `CCCD_AES_CIPHER.key_len_i == aes_pkg::AES_128 &&
                  u_chip.u_aes.u_aes_core.aes_mode_q == aes_pkg::AES_ECB) begin
-      if (`HONHON_AES_CIPHER.state_we == aes_pkg::SP2V_HIGH &&
-          `HONHON_AES_CIPHER.state_sel == aes_pkg::STATE_ROUND) begin
+      if (`CCCD_AES_CIPHER.state_we == aes_pkg::SP2V_HIGH &&
+          `CCCD_AES_CIPHER.state_sel == aes_pkg::STATE_ROUND) begin
         if (aes_round == 0) begin
           write_trace({"Round | State after AddRoundKey\r\n",
                        "------+---------------------------------\r\n"});
         end
         print_aes_round(aes_round);
         aes_round <= aes_round + 1'b1;
-      end else if (`HONHON_AES_CIPHER.out_valid_o == aes_pkg::SP2V_HIGH &&
-                   `HONHON_AES_CIPHER.out_ready_i == aes_pkg::SP2V_HIGH &&
-                   `HONHON_AES_CIPHER.add_rk_sel == aes_pkg::ADD_RK_FINAL) begin
+      end else if (`CCCD_AES_CIPHER.out_valid_o == aes_pkg::SP2V_HIGH &&
+                   `CCCD_AES_CIPHER.out_ready_i == aes_pkg::SP2V_HIGH &&
+                   `CCCD_AES_CIPHER.add_rk_sel == aes_pkg::ADD_RK_FINAL) begin
         // The final round goes straight to the output and is never latched as state.
         print_aes_round(aes_round);
       end
     end
   end
-  `undef HONHON_AES_CIPHER
+  `undef CCCD_AES_CIPHER
 `endif
 
-  export "DPI-C" task honhon_load_rom;
-  task honhon_load_rom(input string path);
+  export "DPI-C" task cccd_load_rom;
+  task cccd_load_rom(input string path);
     u_chip.u_rom.simutil_memload(path);
   endtask
 endmodule

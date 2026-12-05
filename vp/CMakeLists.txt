@@ -19,39 +19,39 @@ find_package(verilator CONFIG REQUIRED HINTS ENV VERILATOR_ROOT)
 foreach(name IN ITEMS ROM_BASE ROM_SIZE SRAM_BASE SRAM_SIZE UART0_BASE UART0_SIZE
     AES_BASE AES_SIZE HMAC_BASE HMAC_SIZE KMAC_BASE KMAC_SIZE
     ENTROPY_SRC_BASE ENTROPY_SRC_SIZE CSRNG_BASE CSRNG_SIZE EDN_BASE EDN_SIZE)
-  math(EXPR HONHON_${name}_DEC "${HONHON_${name}}")
+  math(EXPR CCCD_${name}_DEC "${CCCD_${name}}")
 endforeach()
-configure_file(../hw/rtl/honhon_soc_pkg.sv.in honhon_soc_pkg.sv @ONLY)
+configure_file(../hw/rtl/cccd_soc_pkg.sv.in cccd_soc_pkg.sv @ONLY)
 
-add_executable(honhon-vp src/main.cpp src/uart_pty.cpp)
-target_compile_features(honhon-vp PRIVATE cxx_std_17)
-target_link_libraries(honhon-vp PRIVATE util)
-target_compile_definitions(honhon-vp PRIVATE
-  "HONHON_DEFAULT_ROM=\"${HONHON_ROM}\""
-  "HONHON_DEFAULT_LOG=\"${CMAKE_BINARY_DIR}/uart0.log\"")
-add_dependencies(honhon-vp honhon_firmware)
+add_executable(cccd-vp src/main.cpp src/uart_pty.cpp)
+target_compile_features(cccd-vp PRIVATE cxx_std_17)
+target_link_libraries(cccd-vp PRIVATE util)
+target_compile_definitions(cccd-vp PRIVATE
+  "CCCD_DEFAULT_ROM=\"${CCCD_ROM}\""
+  "CCCD_DEFAULT_LOG=\"${CMAKE_BINARY_DIR}/uart0.log\"")
+add_dependencies(cccd-vp cccd_firmware)
 
-if(HONHON_FIRMWARE_NAME STREQUAL "aes")
-  set(aes_trace_arg +define+HONHON_AES_ROUND_TRACE)
+if(CCCD_FIRMWARE_NAME STREQUAL "aes")
+  set(aes_trace_arg +define+CCCD_AES_ROUND_TRACE)
 endif()
 
-verilate(honhon-vp
+verilate(cccd-vp
   PREFIX Vvp_top
   TOP_MODULE vp_top
   SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/rtl/opentitan.vlt"
-    "${HONHON_OPENTITAN_DIR}/hw/ip/aes/lint/aes.vlt"
-    "${HONHON_OPENTITAN_DIR}/hw/ip/hmac/lint/hmac.vlt"
-    "${HONHON_OPENTITAN_DIR}/hw/ip/csrng/lint/csrng.vlt"
-    "${HONHON_OPENTITAN_DIR}/hw/ip/kmac/lint/kmac.vlt"
-    "${HONHON_OPENTITAN_DIR}/hw/ip/kmac/lint/sha3.vlt"
-    "${HONHON_OPENTITAN_DIR}/hw/ip/prim/lint/prim_arbiter.vlt"
-    "${HONHON_OPENTITAN_DIR}/hw/ip/prim/lint/prim_sum_tree.vlt"
+    "${CCCD_OPENTITAN_DIR}/hw/ip/aes/lint/aes.vlt"
+    "${CCCD_OPENTITAN_DIR}/hw/ip/hmac/lint/hmac.vlt"
+    "${CCCD_OPENTITAN_DIR}/hw/ip/csrng/lint/csrng.vlt"
+    "${CCCD_OPENTITAN_DIR}/hw/ip/kmac/lint/kmac.vlt"
+    "${CCCD_OPENTITAN_DIR}/hw/ip/kmac/lint/sha3.vlt"
+    "${CCCD_OPENTITAN_DIR}/hw/ip/prim/lint/prim_arbiter.vlt"
+    "${CCCD_OPENTITAN_DIR}/hw/ip/prim/lint/prim_sum_tree.vlt"
     ${OPENTITAN_RTL_PACKAGES}
-    "${CMAKE_CURRENT_BINARY_DIR}/honhon_soc_pkg.sv"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../hw/rtl/honhon_bus.sv"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../hw/rtl/honhon_top.sv"
-    "${HONHON_OPENTITAN_DIR}/hw/dv/dpi/uartdpi/uartdpi.sv"
+    "${CMAKE_CURRENT_BINARY_DIR}/cccd_soc_pkg.sv"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../hw/rtl/cccd_bus.sv"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../hw/rtl/cccd_top.sv"
+    "${CCCD_OPENTITAN_DIR}/hw/dv/dpi/uartdpi/uartdpi.sv"
     "${CMAKE_CURRENT_SOURCE_DIR}/rtl/vp_top.sv"
   VERILATOR_ARGS
     ${OPENTITAN_RTL_ARGS}
@@ -59,20 +59,20 @@ verilate(honhon-vp
 )
 
 add_custom_target(run_vp
-  COMMAND "$<TARGET_FILE:honhon-vp>"
-  DEPENDS honhon-vp
+  COMMAND "$<TARGET_FILE:cccd-vp>"
+  DEPENDS cccd-vp
   USES_TERMINAL
   VERBATIM
 )
 
-if(BUILD_TESTING AND HONHON_FIRMWARE_NAME STREQUAL "uart_echo")
-  add_test(NAME honhon.uart_echo
+if(BUILD_TESTING AND CCCD_FIRMWARE_NAME STREQUAL "uart_echo")
+  add_test(NAME cccd.uart_echo
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/uart_echo.py"
-      "$<TARGET_FILE:honhon-vp>")
-  set_tests_properties(honhon.uart_echo PROPERTIES TIMEOUT 20)
-elseif(BUILD_TESTING AND HONHON_FIRMWARE_NAME STREQUAL "sha256")
-  add_test(NAME honhon.sha256
+      "$<TARGET_FILE:cccd-vp>")
+  set_tests_properties(cccd.uart_echo PROPERTIES TIMEOUT 20)
+elseif(BUILD_TESTING AND CCCD_FIRMWARE_NAME STREQUAL "sha256")
+  add_test(NAME cccd.sha256
     COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/sha256.py"
-      "$<TARGET_FILE:honhon-vp>")
-  set_tests_properties(honhon.sha256 PROPERTIES TIMEOUT 900)
+      "$<TARGET_FILE:cccd-vp>")
+  set_tests_properties(cccd.sha256 PROPERTIES TIMEOUT 900)
 endif()

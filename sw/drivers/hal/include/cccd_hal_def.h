@@ -1,5 +1,5 @@
-#ifndef HONHON_HAL_DEF_H_
-#define HONHON_HAL_DEF_H_
+#ifndef CCCD_HAL_DEF_H_
+#define CCCD_HAL_DEF_H_
 
 typedef enum {
   HAL_OK,

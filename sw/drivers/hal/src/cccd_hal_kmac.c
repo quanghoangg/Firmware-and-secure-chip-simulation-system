@@ -1,6 +1,6 @@
-#include "honhon_hal_kmac.h"
+#include "cccd_hal_kmac.h"
 
-#include "honhon_hal_internal.h"
+#include "cccd_hal_internal.h"
 #include "hw/top/kmac_regs.h"
 
 typedef struct {

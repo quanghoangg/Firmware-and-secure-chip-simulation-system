@@ -16,13 +16,13 @@ volatile std::sig_atomic_t stop_requested = 0;
 void Stop(int) { stop_requested = 1; }
 
 struct Options {
-  std::string rom = HONHON_DEFAULT_ROM;
-  std::string uart_log = HONHON_DEFAULT_LOG;
+  std::string rom = CCCD_DEFAULT_ROM;
+  std::string uart_log = CCCD_DEFAULT_LOG;
   std::uint64_t cycles = 0;
 };
 
 void PrintUsage(std::ostream &out) {
-  out << "Usage: honhon-vp [--rom FILE] [--uart-log FILE] [--cycles COUNT]\n";
+  out << "Usage: cccd-vp [--rom FILE] [--uart-log FILE] [--cycles COUNT]\n";
 }
 
 bool ParseOptions(int argc, char **argv, Options &options) {
@@ -89,7 +89,7 @@ int main(int argc, char **argv) {
     return 1;
   }
   svSetScope(scope);
-  honhon_load_rom(options.rom.c_str());
+  cccd_load_rom(options.rom.c_str());
 
   constexpr std::uint64_t reset_cycles = 8;
   int result = 0;

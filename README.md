@@ -1,6 +1,6 @@
-# honhon
+# cccd
 
-honhon là SoC RV32 với Ibex, TL-UL, ROM, SRAM và các IP UART, AES, HMAC/SHA-2, KMAC/SHA-3, entropy_src, CSRNG và EDN từ OpenTitan. Firmware mẫu khởi động từ ROM và giao tiếp qua UART. VP là chương trình mô phỏng Verilator chạy trên Linux.
+cccd là SoC RV32 với Ibex, TL-UL, ROM, SRAM và các IP UART, AES, HMAC/SHA-2, KMAC/SHA-3, entropy_src, CSRNG và EDN từ OpenTitan. Firmware mẫu khởi động từ ROM và giao tiếp qua UART. VP là chương trình mô phỏng Verilator chạy trên Linux.
 
 ## Build và chạy
 
@@ -13,7 +13,7 @@ cd sw/example/uart_echo
 cmake --workflow --preset build
 ```
 
-Thư mục `build/` nằm trong example. Firmware được tạo tại `build/sw/uart_echo.elf`, `build/sw/uart_echo.bin` và `build/sw/uart_echo.vmem`. VP nằm tại `build/vp/honhon-vp`.
+Thư mục `build/` nằm trong example. Firmware được tạo tại `build/sw/uart_echo.elf`, `build/sw/uart_echo.bin` và `build/sw/uart_echo.vmem`. VP nằm tại `build/vp/cccd-vp`.
 
 Để chạy VP, dùng target `run_vp` từ cùng thư mục example. Target này cũng build lại khi mã nguồn thay đổi.
 
@@ -33,7 +33,7 @@ screen /dev/pts/N
 tail -F build/uart0.log
 ```
 
-Dừng VP bằng Ctrl+C ở terminal chạy mô phỏng. Dùng `honhon-vp --help` để xem tùy chọn đường dẫn ROM, log và giới hạn chu kỳ. VP mặc định nạp `build/sw/uart_echo.vmem`.
+Dừng VP bằng Ctrl+C ở terminal chạy mô phỏng. Dùng `cccd-vp --help` để xem tùy chọn đường dẫn ROM, log và giới hạn chu kỳ. VP mặc định nạp `build/sw/uart_echo.vmem`.
 
 ## Terminal UART
 
@@ -51,7 +51,7 @@ Mở terminal thứ hai, thay `N` bằng số PTY VP in ra và kết nối bằn
 python3 -m serial.tools.miniterm /dev/pts/N 115200 --raw
 ```
 
-Tại dấu nhắc `honhon>`, gõ `help`, `echo Xin chao`, `clear` hoặc `info` rồi nhấn Enter. Dùng Backspace để sửa dòng và `Ctrl+]` để thoát `miniterm`. Firmware và log UART nằm trong `sw/example/uart_terminal/build/`.
+Tại dấu nhắc `cccd>`, gõ `help`, `echo Xin chao`, `clear` hoặc `info` rồi nhấn Enter. Dùng Backspace để sửa dòng và `Ctrl+]` để thoát `miniterm`. Firmware và log UART nằm trong `sw/example/uart_terminal/build/`.
 
 ## Kiểm tra
 
@@ -87,9 +87,9 @@ Thử `hex:00112233445566778899aabbccddeeff` để kiểm tra một block. Ciphe
 
 ## Khối AES phần cứng
 
-AES của OpenTitan nối vào bus TL-UL tại `0x40001000–0x400010ff`. Firmware lấy địa chỉ cơ sở từ `HONHON_AES_BASE` trong `honhon.h`. Header `hw/top/aes_regs.h` cung cấp offset và các trường bit của thanh ghi. Dùng truy cập MMIO 32 bit.
+AES của OpenTitan nối vào bus TL-UL tại `0x40001000–0x400010ff`. Firmware lấy địa chỉ cơ sở từ `CCCD_AES_BASE` trong `cccd.h`. Header `hw/top/aes_regs.h` cung cấp offset và các trường bit của thanh ghi. Dùng truy cập MMIO 32 bit.
 
-| Thanh ghi | Offset từ `HONHON_AES_BASE` |
+| Thanh ghi | Offset từ `CCCD_AES_BASE` |
 | --- | --- |
 | `ALERT_TEST` | `0x00` |
 | `KEY_SHARE0_0` đến `KEY_SHARE0_7` | `0x04`–`0x20` |
@@ -107,12 +107,12 @@ AES của OpenTitan nối vào bus TL-UL tại `0x40001000–0x400010ff`. Firmwa
 Ví dụ đọc trạng thái trong firmware:
 
 ```c
-#include "honhon.h"
+#include "cccd.h"
 #include "hw/top/aes_regs.h"
 #include "sw/device/lib/base/mmio.h"
 
 static uint32_t aes_status(void) {
-  return mmio_region_read32(mmio_region_from_addr(HONHON_AES_BASE),
+  return mmio_region_read32(mmio_region_from_addr(CCCD_AES_BASE),
                             AES_STATUS_REG_OFFSET);
 }
 ```
@@ -123,14 +123,14 @@ AES nhận entropy từ EDN. Firmware cần khởi tạo chuỗi entropy_src, CS
 
 ## KMAC và hệ thống entropy
 
-Các khối được nối vào cùng bus TL-UL và dùng chung clock/reset của SoC. Địa chỉ được khai báo tại `hw/memory_map.cmake`, sinh sang RTL và `honhon.h` cho firmware.
+Các khối được nối vào cùng bus TL-UL và dùng chung clock/reset của SoC. Địa chỉ được khai báo tại `hw/memory_map.cmake`, sinh sang RTL và `cccd.h` cho firmware.
 
-| Khối | Địa chỉ cơ sở | Kích thước | Macro trong `honhon.h` | Header thanh ghi |
+| Khối | Địa chỉ cơ sở | Kích thước | Macro trong `cccd.h` | Header thanh ghi |
 | --- | --- | --- | --- | --- |
-| KMAC/SHA-3 | `0x40004000` | `0x1000` | `HONHON_KMAC_BASE` | `hw/top/kmac_regs.h` |
-| Entropy source | `0x40005000` | `0x100` | `HONHON_ENTROPY_SRC_BASE` | `hw/top/entropy_src_regs.h` |
-| CSRNG | `0x40006000` | `0x100` | `HONHON_CSRNG_BASE` | `hw/top/csrng_regs.h` |
-| EDN | `0x40007000` | `0x80` | `HONHON_EDN_BASE` | `hw/top/edn_regs.h` |
+| KMAC/SHA-3 | `0x40004000` | `0x1000` | `CCCD_KMAC_BASE` | `hw/top/kmac_regs.h` |
+| Entropy source | `0x40005000` | `0x100` | `CCCD_ENTROPY_SRC_BASE` | `hw/top/entropy_src_regs.h` |
+| CSRNG | `0x40006000` | `0x100` | `CCCD_CSRNG_BASE` | `hw/top/csrng_regs.h` |
+| EDN | `0x40007000` | `0x80` | `CCCD_EDN_BASE` | `hw/top/edn_regs.h` |
 
 KMAC có cửa sổ `STATE` ở offset `0x400` và `MSG_FIFO` ở offset `0x800`. Cấu hình mặc định bật đầy đủ KMAC và masking. Hai phần của state nằm cách nhau `0x100` byte, cần XOR hai phần để thu được digest. Firmware có thể dùng KMAC, SHA-3, SHAKE và cSHAKE qua giao diện thanh ghi. Các giao diện ứng dụng phần cứng và sideload key được giữ ở trạng thái không có yêu cầu/khóa hợp lệ.
 
@@ -157,7 +157,7 @@ Firmware khởi tạo theo thứ tự dưới đây.
 
 Các trường enable kiểu MuBi4 dùng `0x6` cho true và `0x9` cho false. Các bit và trường cụ thể có macro trong các header tương ứng. Firmware hiện truy cập các khối bằng polling các thanh ghi trạng thái.
 
-VP tạo các mẫu giả ngẫu nhiên 4 bit tại đầu vào RNG của `entropy_src`, còn health tests, conditioner, CSRNG và EDN chạy RTL đầy đủ. Mô hình đầu vào này phục vụ mô phỏng chức năng. Khi kết nối nguồn nhiễu thực, dùng các cổng `entropy_rng_enable_o`, `entropy_rng_valid_i` và `entropy_rng_bits_i` của `honhon_top`.
+VP tạo các mẫu giả ngẫu nhiên 4 bit tại đầu vào RNG của `entropy_src`, còn health tests, conditioner, CSRNG và EDN chạy RTL đầy đủ. Mô hình đầu vào này phục vụ mô phỏng chức năng. Khi kết nối nguồn nhiễu thực, dùng các cổng `entropy_rng_enable_o`, `entropy_rng_valid_i` và `entropy_rng_bits_i` của `cccd_top`.
 
 ## Ví dụ SHA-256
 
@@ -257,12 +257,12 @@ Driver dùng handle có trường `Instance` chứa địa chỉ IP và các hà
 
 | Driver | Chức năng |
 | --- | --- |
-| [AES](sw/drivers/hal/include/honhon_hal_aes.h) | Mã hóa và giải mã block 16 byte với khóa 128, 192 hoặc 256 bit trong ECB, CBC, CFB, OFB và CTR. Có API reseed và xóa khóa, IV và dữ liệu trong phần cứng. |
-| [HMAC](sw/drivers/hal/include/honhon_hal_hmac.h) | SHA-256, SHA-384, SHA-512 và HMAC dùng các hàm băm đó |
-| [KMAC](sw/drivers/hal/include/honhon_hal_kmac.h) | SHA3-224/256/384/512, SHAKE128/256 và KMAC128/256 |
-| [Entropy source](sw/drivers/hal/include/honhon_hal_entropy_src.h) | Bật bộ điều hòa và chọn đường cấp seed cho CSRNG hoặc đọc seed 384 bit qua MMIO |
-| [CSRNG](sw/drivers/hal/include/honhon_hal_csrng.h) | Bật CSRNG, khởi tạo, reseed, sinh dữ liệu và giải phóng instance phần mềm |
-| [EDN](sw/drivers/hal/include/honhon_hal_edn.h) | Cấu hình auto-request, số block mỗi lệnh Generate và chu kỳ reseed |
+| [AES](sw/drivers/hal/include/cccd_hal_aes.h) | Mã hóa và giải mã block 16 byte với khóa 128, 192 hoặc 256 bit trong ECB, CBC, CFB, OFB và CTR. Có API reseed và xóa khóa, IV và dữ liệu trong phần cứng. |
+| [HMAC](sw/drivers/hal/include/cccd_hal_hmac.h) | SHA-256, SHA-384, SHA-512 và HMAC dùng các hàm băm đó |
+| [KMAC](sw/drivers/hal/include/cccd_hal_kmac.h) | SHA3-224/256/384/512, SHAKE128/256 và KMAC128/256 |
+| [Entropy source](sw/drivers/hal/include/cccd_hal_entropy_src.h) | Bật bộ điều hòa và chọn đường cấp seed cho CSRNG hoặc đọc seed 384 bit qua MMIO |
+| [CSRNG](sw/drivers/hal/include/cccd_hal_csrng.h) | Bật CSRNG, khởi tạo, reseed, sinh dữ liệu và giải phóng instance phần mềm |
+| [EDN](sw/drivers/hal/include/cccd_hal_edn.h) | Cấu hình auto-request, số block mỗi lệnh Generate và chu kỳ reseed |
 
 Để cấp entropy cho AES hoặc KMAC, khởi tạo lần lượt `HAL_ENTROPY_SRC_Init()`, `HAL_CSRNG_Init()` và `HAL_EDN_Init()` trước khi gọi hàm khởi tạo của AES hoặc KMAC.
 

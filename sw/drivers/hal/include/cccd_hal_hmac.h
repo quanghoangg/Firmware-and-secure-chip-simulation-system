@@ -1,10 +1,10 @@
-#ifndef HONHON_HAL_HMAC_H_
-#define HONHON_HAL_HMAC_H_
+#ifndef CCCD_HAL_HMAC_H_
+#define CCCD_HAL_HMAC_H_
 
 #include <stddef.h>
 #include <stdint.h>
 
-#include "honhon_hal_def.h"
+#include "cccd_hal_def.h"
 
 typedef struct {
   uintptr_t Instance;

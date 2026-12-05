@@ -1,12 +1,12 @@
-module honhon_bus (
+module cccd_bus (
   input logic clk_i,
   input logic rst_ni,
   input tlul_pkg::tl_h2d_t host_i [2],
   output tlul_pkg::tl_d2h_t host_o [2],
-  output tlul_pkg::tl_h2d_t device_o [honhon_soc_pkg::NumDevices],
-  input tlul_pkg::tl_d2h_t device_i [honhon_soc_pkg::NumDevices]
+  output tlul_pkg::tl_h2d_t device_o [cccd_soc_pkg::NumDevices],
+  input tlul_pkg::tl_d2h_t device_i [cccd_soc_pkg::NumDevices]
 );
-  import honhon_soc_pkg::*;
+  import cccd_soc_pkg::*;
   import tlul_pkg::*;
 
   tl_h2d_t request;

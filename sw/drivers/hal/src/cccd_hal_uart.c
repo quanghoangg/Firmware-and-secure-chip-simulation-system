@@ -1,4 +1,4 @@
-#include "honhon_hal_uart.h"
+#include "cccd_hal_uart.h"
 
 #include "sw/device/lib/dif/dif_uart.h"
 

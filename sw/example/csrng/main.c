@@ -1,7 +1,7 @@
-#include "honhon.h"
-#include "honhon_hal_csrng.h"
-#include "honhon_hal_entropy_src.h"
-#include "honhon_hal_uart.h"
+#include "cccd.h"
+#include "cccd_hal_csrng.h"
+#include "cccd_hal_entropy_src.h"
+#include "cccd_hal_uart.h"
 
 static HAL_StatusTypeDef write_text(const UART_HandleTypeDef *uart, const char *text) {
   size_t length = 0;
@@ -43,16 +43,16 @@ static HAL_StatusTypeDef generate_block(const CSRNG_HandleTypeDef *csrng,
 
 int main(void) {
   const UART_HandleTypeDef uart = {
-      .Instance = HONHON_UART0_BASE,
+      .Instance = CCCD_UART0_BASE,
       .ClockHz = SystemCoreClock,
-      .BaudRate = HONHON_UART_BAUD,
+      .BaudRate = CCCD_UART_BAUD,
   };
   const ENTROPY_SRC_HandleTypeDef entropy = {
-      .Instance = HONHON_ENTROPY_SRC_BASE,
+      .Instance = CCCD_ENTROPY_SRC_BASE,
       .RouteToSoftware = false,
   };
   const CSRNG_HandleTypeDef csrng = {
-      .Instance = HONHON_CSRNG_BASE,
+      .Instance = CCCD_CSRNG_BASE,
       .EnableSoftwareApp = true,
   };
   if (HAL_UART_Init(&uart) != HAL_OK) {

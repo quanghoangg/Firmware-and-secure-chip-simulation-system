@@ -1,7 +1,7 @@
-#ifndef HONHON_DT_UART_H_
-#define HONHON_DT_UART_H_
+#ifndef CCCD_DT_UART_H_
+#define CCCD_DT_UART_H_
 
-#include "honhon.h"
+#include "cccd.h"
 #include "hw/top/uart_regs.h"
 
 typedef enum {
@@ -23,7 +23,7 @@ typedef enum {
 } dt_uart_irq_t;
 
 static inline uintptr_t dt_uart_primary_reg_block(dt_uart_t uart) {
-  return uart == kDtUart0 ? HONHON_UART0_BASE : 0;
+  return uart == kDtUart0 ? CCCD_UART0_BASE : 0;
 }
 
 #endif

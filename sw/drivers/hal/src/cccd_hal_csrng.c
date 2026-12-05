@@ -1,7 +1,7 @@
-#include "honhon_hal_csrng.h"
+#include "cccd_hal_csrng.h"
 
-#include "honhon_hal_csrng_command.h"
-#include "honhon_hal_internal.h"
+#include "cccd_hal_csrng_command.h"
+#include "cccd_hal_internal.h"
 #include "hw/top/csrng_regs.h"
 
 HAL_StatusTypeDef HAL_CSRNG_Init(const CSRNG_HandleTypeDef *csrng) {

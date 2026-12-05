@@ -1,7 +1,7 @@
-#include "honhon_hal_edn.h"
+#include "cccd_hal_edn.h"
 
-#include "honhon_hal_csrng_command.h"
-#include "honhon_hal_internal.h"
+#include "cccd_hal_csrng_command.h"
+#include "cccd_hal_internal.h"
 #include "hw/top/edn_regs.h"
 
 HAL_StatusTypeDef HAL_EDN_Init(const EDN_HandleTypeDef *edn) {

@@ -38,7 +38,7 @@ def enter_line(terminal, text, newline=b"\r"):
 
 
 def main():
-    with TemporaryDirectory(prefix="honhon-sha256-") as scratch:
+    with TemporaryDirectory(prefix="cccd-sha256-") as scratch:
         log = Path(scratch) / "uart0.log"
         with subprocess.Popen(
             [sys.argv[1], "--uart-log", str(log)],

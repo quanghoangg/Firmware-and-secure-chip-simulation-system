@@ -1,8 +1,8 @@
 #include <stdbool.h>
 
-#include "honhon.h"
-#include "honhon_hal_hmac.h"
-#include "honhon_hal_uart.h"
+#include "cccd.h"
+#include "cccd_hal_hmac.h"
+#include "cccd_hal_uart.h"
 
 enum { kLineCapacity = 1024 };
 
@@ -103,9 +103,9 @@ static HAL_StatusTypeDef print_digest(const UART_HandleTypeDef *uart,
 
 int main(void) {
   const UART_HandleTypeDef uart = {
-      .Instance = HONHON_UART0_BASE,
+      .Instance = CCCD_UART0_BASE,
       .ClockHz = SystemCoreClock,
-      .BaudRate = HONHON_UART_BAUD,
+      .BaudRate = CCCD_UART_BAUD,
   };
   static const char prompt[] = "sha256> ";
   if (HAL_UART_Init(&uart) != HAL_OK ||
@@ -117,7 +117,7 @@ int main(void) {
 
   uint8_t line[kLineCapacity];
   bool skip_lf = false;
-  const HMAC_HandleTypeDef hmac = {.Instance = HONHON_HMAC_BASE};
+  const HMAC_HandleTypeDef hmac = {.Instance = CCCD_HMAC_BASE};
   while (true) {
     size_t length;
     const LineResult result = read_line(&uart, line, &length, &skip_lf);

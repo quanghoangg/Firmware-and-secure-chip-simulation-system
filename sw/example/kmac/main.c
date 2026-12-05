@@ -1,11 +1,11 @@
 #include <stdbool.h>
 
-#include "honhon.h"
-#include "honhon_hal_csrng.h"
-#include "honhon_hal_edn.h"
-#include "honhon_hal_entropy_src.h"
-#include "honhon_hal_kmac.h"
-#include "honhon_hal_uart.h"
+#include "cccd.h"
+#include "cccd_hal_csrng.h"
+#include "cccd_hal_edn.h"
+#include "cccd_hal_entropy_src.h"
+#include "cccd_hal_kmac.h"
+#include "cccd_hal_uart.h"
 
 enum {
   kLineCapacity = 256,
@@ -140,18 +140,18 @@ static HAL_StatusTypeDef print_tag(const UART_HandleTypeDef *uart,
 
 int main(void) {
   const UART_HandleTypeDef uart = {
-      .Instance = HONHON_UART0_BASE,
+      .Instance = CCCD_UART0_BASE,
       .ClockHz = SystemCoreClock,
-      .BaudRate = HONHON_UART_BAUD,
+      .BaudRate = CCCD_UART_BAUD,
   };
-  const ENTROPY_SRC_HandleTypeDef entropy = {.Instance = HONHON_ENTROPY_SRC_BASE};
-  const CSRNG_HandleTypeDef csrng = {.Instance = HONHON_CSRNG_BASE};
+  const ENTROPY_SRC_HandleTypeDef entropy = {.Instance = CCCD_ENTROPY_SRC_BASE};
+  const CSRNG_HandleTypeDef csrng = {.Instance = CCCD_CSRNG_BASE};
   const EDN_HandleTypeDef edn = {
-      .Instance = HONHON_EDN_BASE,
+      .Instance = CCCD_EDN_BASE,
       .GenerateBlocks = 1,
       .RequestsBetweenReseeds = 4,
   };
-  const KMAC_HandleTypeDef kmac = {.Instance = HONHON_KMAC_BASE};
+  const KMAC_HandleTypeDef kmac = {.Instance = CCCD_KMAC_BASE};
   if (HAL_UART_Init(&uart) != HAL_OK ||
       write_text(&uart, "KMAC128 UART terminal\r\n") != HAL_OK) {
     return 1;

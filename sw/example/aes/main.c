@@ -2,12 +2,12 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "honhon.h"
-#include "honhon_hal_aes.h"
-#include "honhon_hal_csrng.h"
-#include "honhon_hal_edn.h"
-#include "honhon_hal_entropy_src.h"
-#include "honhon_hal_uart.h"
+#include "cccd.h"
+#include "cccd_hal_aes.h"
+#include "cccd_hal_csrng.h"
+#include "cccd_hal_edn.h"
+#include "cccd_hal_entropy_src.h"
+#include "cccd_hal_uart.h"
 
 enum {
   kMaxMessageBytes = 256,
@@ -172,9 +172,9 @@ static bool encrypt_message(const UART_HandleTypeDef *uart, const AES_HandleType
 
 int main(void) {
   const UART_HandleTypeDef uart = {
-      .Instance = HONHON_UART0_BASE,
+      .Instance = CCCD_UART0_BASE,
       .ClockHz = SystemCoreClock,
-      .BaudRate = HONHON_UART_BAUD,
+      .BaudRate = CCCD_UART_BAUD,
   };
   if (HAL_UART_Init(&uart) != HAL_OK ||
       !write_text(&uart, "AES-128 ECB round trace\r\n"
@@ -183,15 +183,15 @@ int main(void) {
     return 1;
   }
 
-  const ENTROPY_SRC_HandleTypeDef entropy = {.Instance = HONHON_ENTROPY_SRC_BASE};
-  const CSRNG_HandleTypeDef csrng = {.Instance = HONHON_CSRNG_BASE};
+  const ENTROPY_SRC_HandleTypeDef entropy = {.Instance = CCCD_ENTROPY_SRC_BASE};
+  const CSRNG_HandleTypeDef csrng = {.Instance = CCCD_CSRNG_BASE};
   const EDN_HandleTypeDef edn = {
-      .Instance = HONHON_EDN_BASE,
+      .Instance = CCCD_EDN_BASE,
       .GenerateBlocks = 1,
       .RequestsBetweenReseeds = 4,
   };
   const AES_HandleTypeDef aes = {
-      .Instance = HONHON_AES_BASE,
+      .Instance = CCCD_AES_BASE,
       .Mode = HAL_AES_ECB,
       .Operation = HAL_AES_ENCRYPT,
   };

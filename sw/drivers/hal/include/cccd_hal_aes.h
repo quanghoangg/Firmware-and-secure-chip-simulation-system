@@ -1,10 +1,10 @@
-#ifndef HONHON_HAL_AES_H_
-#define HONHON_HAL_AES_H_
+#ifndef CCCD_HAL_AES_H_
+#define CCCD_HAL_AES_H_
 
 #include <stddef.h>
 #include <stdint.h>
 
-#include "honhon_hal_def.h"
+#include "cccd_hal_def.h"
 
 enum { HAL_AES_BLOCK_BYTES = 16 };
 

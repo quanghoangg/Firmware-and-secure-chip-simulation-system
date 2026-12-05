@@ -1,7 +1,7 @@
-#ifndef HONHON_HAL_INTERNAL_H_
-#define HONHON_HAL_INTERNAL_H_
+#ifndef CCCD_HAL_INTERNAL_H_
+#define CCCD_HAL_INTERNAL_H_
 
-#include "honhon_hal_def.h"
+#include "cccd_hal_def.h"
 #include "sw/device/lib/base/mmio.h"
 
 enum { kHalPollLimit = 200000 };

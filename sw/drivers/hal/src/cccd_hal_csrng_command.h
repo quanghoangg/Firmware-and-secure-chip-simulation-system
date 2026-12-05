@@ -1,5 +1,5 @@
-#ifndef HONHON_HAL_CSRNG_COMMAND_H_
-#define HONHON_HAL_CSRNG_COMMAND_H_
+#ifndef CCCD_HAL_CSRNG_COMMAND_H_
+#define CCCD_HAL_CSRNG_COMMAND_H_
 
 #include <stdint.h>
 

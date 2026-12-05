@@ -1,11 +1,11 @@
-#ifndef HONHON_HAL_CSRNG_H_
-#define HONHON_HAL_CSRNG_H_
+#ifndef CCCD_HAL_CSRNG_H_
+#define CCCD_HAL_CSRNG_H_
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
-#include "honhon_hal_def.h"
+#include "cccd_hal_def.h"
 
 enum { HAL_CSRNG_BLOCK_WORDS = 4 };
 

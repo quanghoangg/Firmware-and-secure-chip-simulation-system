@@ -1,10 +1,10 @@
-#ifndef HONHON_HAL_ENTROPY_SRC_H_
-#define HONHON_HAL_ENTROPY_SRC_H_
+#ifndef CCCD_HAL_ENTROPY_SRC_H_
+#define CCCD_HAL_ENTROPY_SRC_H_
 
 #include <stdbool.h>
 #include <stdint.h>
 
-#include "honhon_hal_def.h"
+#include "cccd_hal_def.h"
 
 enum { HAL_ENTROPY_SRC_SEED_WORDS = 12 };
 

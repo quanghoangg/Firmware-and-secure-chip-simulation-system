@@ -1,4 +1,4 @@
-module honhon_top (
+module cccd_top (
   input logic clk_i,
   input logic rst_ni,
   input logic uart_rx_i,
@@ -8,7 +8,7 @@ module honhon_top (
   output logic entropy_rng_enable_o,
   output logic cpu_fault_o
 );
-  import honhon_soc_pkg::*;
+  import cccd_soc_pkg::*;
   import ibex_pkg::*;
   import prim_mubi_pkg::*;
   import tlul_pkg::*;
@@ -78,7 +78,7 @@ module honhon_top (
     );
   end
 
-  honhon_bus u_bus (
+  cccd_bus u_bus (
     .clk_i, .rst_ni,
     .host_i(host_request), .host_o(host_response),
     .device_o(device_request), .device_i(device_response)
