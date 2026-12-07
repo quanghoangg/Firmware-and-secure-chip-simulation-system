@@ -135,6 +135,35 @@ module cccd_top (
     .wdata_i(sram_wdata), .wmask_i(sram_mask), .rdata_o(sram_rdata), .cfg_i('0), .cfg_o()
   );
 
+  // The generic macro stores plaintext. Complete its OTP initialization handshake
+  // with zero keys, with seed provisioning and scrambling disabled on this SoC.
+  otp_ctrl_pkg::nvm_otp_key_req_t flash_key_req;
+  otp_ctrl_pkg::nvm_otp_key_rsp_t flash_key_rsp;
+  assign flash_key_rsp = '{addr_ack: flash_key_req.addr_req, data_ack: flash_key_req.data_req,
+                           default: '0};
+  wire [1:0] flash_test_mode;
+  wire flash_test_voltage;
+  flash_ctrl #(.SecScrambleEn(1'b0), .AlertAsyncOn('0)) u_flash_ctrl (
+    .clk_i, .rst_ni, .rst_shadowed_ni(rst_ni), .clk_otp_i(clk_i), .rst_otp_ni(rst_ni),
+    .core_tl_i(device_request[FlashCtrlDevice]), .core_tl_o(device_response[FlashCtrlDevice]),
+    .mem_tl_i(device_request[FlashMemDevice]), .mem_tl_o(device_response[FlashMemDevice]),
+    .prim_tl_i(tlul_pkg::TL_H2D_DEFAULT), .prim_tl_o(),
+    .otp_o(flash_key_req), .otp_i(flash_key_rsp), .pwrmgr_o(), .keymgr_o(),
+    .lc_creator_seed_sw_rw_en_i(lc_ctrl_pkg::Off), .lc_owner_seed_sw_rw_en_i(lc_ctrl_pkg::Off),
+    .lc_iso_part_sw_rd_en_i(lc_ctrl_pkg::Off), .lc_iso_part_sw_wr_en_i(lc_ctrl_pkg::Off),
+    .lc_seed_hw_rd_en_i(lc_ctrl_pkg::Off), .lc_escalate_en_i(lc_ctrl_pkg::Off),
+    .lc_nvm_debug_en_i(lc_ctrl_pkg::Off), .rma_req_i(lc_ctrl_pkg::Off),
+    .rma_seed_i('0), .rma_ack_o(),
+    .cio_tck_i(1'b0), .cio_tms_i(1'b0), .cio_tdi_i(1'b0), .cio_tdo_en_o(), .cio_tdo_o(),
+    .intr_corr_err_o(), .intr_prog_empty_o(), .intr_prog_lvl_o(), .intr_rd_full_o(),
+    .intr_rd_lvl_o(), .intr_op_done_o(),
+    .alert_rx_i({flash_ctrl_reg_pkg::NumAlerts{prim_alert_pkg::ALERT_RX_DEFAULT}}), .alert_tx_o(),
+    .obs_ctrl_i('0), .fla_obs_o(), .scan_en_i(1'b0), .scanmode_i(MuBi4False),
+    .scan_rst_ni(1'b1), .flash_bist_enable_i(MuBi4False),
+    .flash_power_down_h_i(1'b0), .flash_power_ready_h_i(1'b1),
+    .flash_test_mode_a_io(flash_test_mode), .flash_test_voltage_h_io(flash_test_voltage)
+  );
+
   uart #(.AlertAsyncOn('0)) u_uart (
     .clk_i, .rst_ni,
     .tl_i(device_request[2]), .tl_o(device_response[2]),

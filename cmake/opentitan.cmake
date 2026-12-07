@@ -11,6 +11,7 @@ set(_hmac "hw/ip/hmac/rtl")
 set(_kmac "hw/ip/kmac/rtl")
 set(_entropy_src "hw/ip/entropy_src/rtl")
 set(_csrng "hw/ip/csrng/rtl")
+set(_flash "hw/top_englishbreakfast/ip_autogen/flash_ctrl/rtl")
 set(_edn "hw/ip/edn/rtl")
 
 # Packages are compiled in dependency order. Verilator resolves RTL modules
@@ -54,11 +55,22 @@ set(_packages
   "${_hmac}/hmac_reg_pkg.sv"
   "${_ibex}/ibex_pkg.sv"
   "${_ibex}/ibex_cheriot_pkg.sv"
+  "${_generic}/prim_ram_2p_pkg.sv"
+  "hw/ip/prim_generic/rtl/prim_ram_1r1w_pkg.sv"
+  "hw/ip/otp_ctrl/rtl/otp_ctrl_pkg.sv"
+  "hw/ip/rv_dm/rtl/jtag_pkg.sv"
+  "hw/top_englishbreakfast/ip_autogen/pwrmgr/rtl/pwrmgr_reg_pkg.sv"
+  "hw/top_englishbreakfast/ip_autogen/pwrmgr/rtl/pwrmgr_pkg.sv"
+  "hw/top_englishbreakfast/ip/ast/rtl/ast_pkg.sv"
+  "hw/ip/flash_ctrl/rtl/flash_ctrl_pkg.sv"
+  "hw/top_englishbreakfast/ip_autogen/flash_ctrl/rtl/flash_ctrl_reg_pkg.sv"
+  "hw/top_englishbreakfast/ip_autogen/flash_ctrl/rtl/flash_ctrl_top_specific_pkg.sv"
+  "hw/top_englishbreakfast/ip_autogen/flash_ctrl/rtl/flash_phy_pkg.sv"
 )
 list(TRANSFORM _packages PREPEND "${CCCD_OPENTITAN_DIR}/")
 set(OPENTITAN_RTL_PACKAGES ${_packages})
 foreach(directory IN ITEMS "${_prim}" "${_generic}" "${_tlul}" "${_ibex}" "${_uart}"
-    "${_aes}" "${_hmac}" "${_kmac}" "${_entropy_src}" "${_csrng}" "${_edn}")
+    "${_aes}" "${_hmac}" "${_kmac}" "${_entropy_src}" "${_csrng}" "${_edn}" "${_flash}")
   list(APPEND OPENTITAN_RTL_ARGS -y "${CCCD_OPENTITAN_DIR}/${directory}"
     "-I${CCCD_OPENTITAN_DIR}/${directory}")
 endforeach()

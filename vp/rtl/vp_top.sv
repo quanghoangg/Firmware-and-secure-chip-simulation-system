@@ -87,4 +87,33 @@ module vp_top (
   task cccd_load_rom(input string path);
     u_chip.u_rom.simutil_memload(path);
   endtask
+
+  // The generic macro has two banks of 64-bit data words plus metadata.
+  // Only the data partition is preloaded. Runtime accesses go through the PHY.
+  `define CCCD_FLASH_BANK(n) u_chip.u_flash_ctrl.u_eflash.u_flash.gen_prim_flash_banks[n].u_prim_flash_bank.u_mem
+  export "DPI-C" function cccd_load_flash;
+  function automatic int cccd_load_flash(input string path);
+    localparam int BankBytes = flash_ctrl_reg_pkg::BytesPerBank;
+    byte unsigned image[FlashSize];
+    logic [flash_phy_pkg::FullDataWidth-1:0] word_data;
+    int fd, count;
+    fd = $fopen(path, "rb");
+    if (fd == 0) return 0;
+    count = $fread(image, fd);
+    if (count == 0 || $fgetc(fd) != -1) begin
+      $fclose(fd);
+      return 0;
+    end
+    $fclose(fd);
+    for (int off = 0; off < FlashSize; off += 8) begin
+      word_data = '1;
+      for (int lane = 0; lane < 8; lane++) begin
+        if (off + lane < count) word_data[8*lane +: 8] = image[off+lane];
+      end
+      if (off < BankBytes) `CCCD_FLASH_BANK(0).mem[off/8] = word_data;
+      else `CCCD_FLASH_BANK(1).mem[(off-BankBytes)/8] = word_data;
+    end
+    return 1;
+  endfunction
+  `undef CCCD_FLASH_BANK
 endmodule

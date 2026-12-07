@@ -18,3 +18,24 @@ lint_off -rule WIDTHEXPAND -file "*/entropy_src/rtl/entropy_src_core.sv" -match 
 // KMAC word counters use narrower fields than the integer comparison/division.
 lint_off -rule WIDTHEXPAND -file "*/kmac/rtl/kmac_staterdwr.sv" -match "*Operator LT expects 32 bits on the LHS*"
 lint_off -rule WIDTHTRUNC -file "*/kmac/rtl/kmac_app.sv" -match "*Operator ASSIGN expects 5 bits*DIV generates 32 bits*"
+
+// Widths in the upstream two-bank flash configuration and generated packages.
+lint_off -rule WIDTHEXPAND -file "*/top_englishbreakfast/ip_autogen/flash_ctrl/rtl/flash_phy_rd_buf_dep.sv" -lines 65
+lint_off -rule WIDTHEXPAND -file "*/top_englishbreakfast/ip_autogen/flash_ctrl/rtl/flash_phy_prog.sv" -lines 153
+lint_off -rule WIDTHEXPAND -file "*/top_englishbreakfast/ip_autogen/flash_ctrl/rtl/flash_phy_prog.sv" -lines 213
+lint_off -rule WIDTHEXPAND -file "*/top_englishbreakfast/ip_autogen/flash_ctrl/rtl/flash_phy_prog.sv" -lines 230
+lint_off -rule WIDTHTRUNC -file "*/top_englishbreakfast/ip_autogen/flash_ctrl/rtl/flash_mp_data_region_sel.sv" -lines 36
+lint_off -rule WIDTHEXPAND -file "*/top_englishbreakfast/ip_autogen/flash_ctrl/rtl/flash_mp_data_region_sel.sv" -lines 39
+lint_off -rule WIDTHEXPAND -file "*/top_englishbreakfast/ip_autogen/flash_ctrl/rtl/flash_phy_core.sv" -lines 249
+lint_off -rule WIDTHEXPAND -file "*/top_englishbreakfast/ip_autogen/flash_ctrl/rtl/flash_phy_core.sv" -lines 429
+lint_off -rule WIDTHTRUNC -file "*/top_englishbreakfast/ip_autogen/flash_ctrl/rtl/flash_ctrl_lcmgr.sv" -lines 743
+lint_off -rule WIDTHEXPAND -file "*/top_englishbreakfast/ip_autogen/flash_ctrl/rtl/flash_ctrl_region_cfg.sv" -lines 97
+lint_off -rule WIDTHEXPAND -file "*/top_englishbreakfast/ip_autogen/flash_ctrl/rtl/flash_ctrl_region_cfg.sv" -lines 98
+lint_off -rule WIDTHTRUNC -file "*/top_englishbreakfast/ip_autogen/flash_ctrl/rtl/flash_ctrl_region_cfg.sv" -lines 110
+lint_off -rule MULTIDRIVEN -file "*/ip/prim/rtl/prim_arbiter_fixed.sv" -lines 85
+lint_off -rule MULTIDRIVEN -file "*/ip/prim/rtl/prim_arbiter_fixed.sv" -lines 86
+lint_off -rule MULTIDRIVEN -file "*/ip/prim/rtl/prim_arbiter_fixed.sv" -lines 87
+lint_off -rule SYMRSVDWORD -file "*/top_englishbreakfast/ip_autogen/pwrmgr/rtl/pwrmgr_reg_pkg.sv" -lines 98
+lint_off -rule SYMRSVDWORD -file "*/top_englishbreakfast/ip_autogen/pwrmgr/rtl/pwrmgr_reg_pkg.sv" -lines 160
+// Combined forward and return paths of the flash program FIFO TL gate.
+lint_off -rule UNOPTFLAT -file "*/tlul/rtl/tlul_lc_gate.sv" -match "*u_prog_tl_gate.tl_h2d_int*"

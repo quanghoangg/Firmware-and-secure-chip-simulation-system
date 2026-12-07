@@ -10,4 +10,6 @@ These files come from [lowRISC OpenTitan at revision `e852312`](https://github.c
 
 `hw/top/{kmac,entropy_src,csrng,edn}_regs.h` were generated with `util/regtool.py -D` from the corresponding `hw/ip/<ip>/data/<ip>.hjson` files at the same revision. The IP and primitive Verilator configuration files retain their upstream contents.
 
+The flash controller and its register/PHY packages come from `hw/top_englishbreakfast/ip_autogen/flash_ctrl` at the same revision. The VP uses the upstream generic flash macro and bank model. The generated `hw/top/flash_ctrl_regs.h` comes from that controller's `data/flash_ctrl.hjson` using `util/regtool.py -D`.
+
 See [LICENSE](LICENSE) and [NOTICE](NOTICE) for the upstream license and attribution.

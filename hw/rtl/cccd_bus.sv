@@ -14,7 +14,8 @@ module cccd_bus (
   localparam int SelectWidth = $clog2(NumDevices + 1);
   // Register the ports with internal TL-UL sockets to break ready/valid paths.
   localparam bit [NumDevices-1:0] DevicePass =
-      ~((NumDevices'(1) << HmacDevice) | (NumDevices'(1) << KmacDevice));
+      ~((NumDevices'(1) << HmacDevice) | (NumDevices'(1) << KmacDevice) |
+        (NumDevices'(1) << FlashMemDevice) | (NumDevices'(1) << FlashCtrlDevice));
   logic [SelectWidth-1:0] select_device;
 
   tlul_socket_m1 #(.M(2)) u_arbiter (
@@ -28,6 +29,11 @@ module cccd_bus (
       select_device = SelectWidth'(0);
     end else if (request.a_address >= SramBase && request.a_address < SramBase + SramSize) begin
       select_device = SelectWidth'(1);
+    end else if (request.a_address >= FlashBase && request.a_address < FlashBase + FlashSize) begin
+      select_device = SelectWidth'(FlashMemDevice);
+    end else if (request.a_address >= FlashCtrlBase &&
+                 request.a_address < FlashCtrlBase + FlashCtrlSize) begin
+      select_device = SelectWidth'(FlashCtrlDevice);
     end else if (request.a_address >= Uart0Base && request.a_address < Uart0Base + Uart0Size) begin
       select_device = SelectWidth'(2);
     end else if (request.a_address >= AesBase && request.a_address < AesBase + AesSize) begin

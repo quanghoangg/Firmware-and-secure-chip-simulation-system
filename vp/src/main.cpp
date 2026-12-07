@@ -16,13 +16,14 @@ volatile std::sig_atomic_t stop_requested = 0;
 void Stop(int) { stop_requested = 1; }
 
 struct Options {
+  std::string flash = CCCD_DEFAULT_FLASH;
   std::string rom = CCCD_DEFAULT_ROM;
   std::string uart_log = CCCD_DEFAULT_LOG;
   std::uint64_t cycles = 0;
 };
 
 void PrintUsage(std::ostream &out) {
-  out << "Usage: cccd-vp [--rom FILE] [--uart-log FILE] [--cycles COUNT]\n";
+  out << "Usage: cccd-vp [--rom BOOT.vmem] [--flash FW.bin] [--uart-log FILE] [--cycles COUNT]\n";
 }
 
 bool ParseOptions(int argc, char **argv, Options &options) {
@@ -34,6 +35,8 @@ bool ParseOptions(int argc, char **argv, Options &options) {
     const std::string_view value = argv[++i];
     if (option == "--rom") {
       options.rom = value;
+    } else if (option == "--flash") {
+      options.flash = value;
     } else if (option == "--uart-log") {
       options.uart_log = value;
     } else if (option == "--cycles") {
@@ -90,6 +93,12 @@ int main(int argc, char **argv) {
   }
   svSetScope(scope);
   cccd_load_rom(options.rom.c_str());
+
+  if (!cccd_load_flash(options.flash.c_str())) {
+    std::cerr << "Cannot load flash image (unreadable, empty or oversized): " << options.flash << '\n';
+    top.final();
+    return 2;
+  }
 
   constexpr std::uint64_t reset_cycles = 8;
   int result = 0;

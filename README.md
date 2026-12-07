@@ -1,6 +1,6 @@
 # cccd
 
-cccd là SoC RV32 với Ibex, TL-UL, ROM, SRAM và các IP UART, AES, HMAC/SHA-2, KMAC/SHA-3, entropy_src, CSRNG và EDN từ OpenTitan. Firmware mẫu khởi động từ ROM và giao tiếp qua UART. VP là chương trình mô phỏng Verilator chạy trên Linux.
+cccd là SoC RV32 với Ibex, TL-UL, Boot ROM, flash, SRAM và các IP UART, AES, HMAC/SHA-2, KMAC/SHA-3, entropy_src, CSRNG và EDN từ OpenTitan. Sau reset, Ibex chạy Boot ROM rồi thực thi firmware trực tiếp từ flash của OpenTitan. VP là chương trình mô phỏng Verilator chạy trên Linux.
 
 ## Build và chạy
 
@@ -13,7 +13,7 @@ cd sw/example/uart_echo
 cmake --workflow --preset build
 ```
 
-Thư mục `build/` nằm trong example. Firmware được tạo tại `build/sw/uart_echo.elf`, `build/sw/uart_echo.bin` và `build/sw/uart_echo.vmem`. VP nằm tại `build/vp/cccd-vp`.
+Thư mục `build/` nằm trong example. Boot ROM nằm ở `build/sw/boot_rom.vmem`. Image flash là `build/sw/uart_echo.bin`. Hai file ELF tương ứng dùng để tra symbol và địa chỉ. VP nằm tại `build/vp/cccd-vp`.
 
 Để chạy VP, dùng target `run_vp` từ cùng thư mục example. Target này cũng build lại khi mã nguồn thay đổi.
 
@@ -33,7 +33,24 @@ screen /dev/pts/N
 tail -F build/uart0.log
 ```
 
-Dừng VP bằng Ctrl+C ở terminal chạy mô phỏng. Dùng `cccd-vp --help` để xem tùy chọn đường dẫn ROM, log và giới hạn chu kỳ. VP mặc định nạp `build/sw/uart_echo.vmem`.
+Dừng VP bằng Ctrl+C ở terminal chạy mô phỏng. VP mặc định nạp hai image của example đang build. Để chỉ định từng image từ thư mục example, chạy:
+
+```sh
+build/vp/cccd-vp --rom build/sw/boot_rom.vmem --flash build/sw/uart_echo.bin
+```
+
+## Bản đồ bộ nhớ khi boot
+
+| Vùng | Địa chỉ | Dung lượng |
+| --- | --- | --- |
+| Boot ROM | `0x00040000` | 16 KiB |
+| SRAM | `0x10000000` | 16 KiB |
+| Flash dữ liệu | `0x20000000` | 64 KiB, hai bank 32 KiB |
+| Thanh ghi `flash_ctrl` | `0x40008000` | 512 byte |
+
+VP nạp Boot ROM và image flash trước khi nhả reset. Ibex bắt đầu tại `0x00040080`. Boot ROM ghi `INIT`, chờ `STATUS.INITIALIZED`, bật quyền đọc mặc định, ghi `EXEC` và chuyển đến `0x20000080`. Startup của firmware cài vector ngắt, chép `.data` từ flash vào SRAM, xóa `.bss` rồi gọi `main`. Luồng này khởi động trực tiếp, chưa xác minh chữ ký.
+
+Trong VP, `prim_flash` mô phỏng bộ nhớ vật lý. Mỗi lần chạy mới, các byte còn lại của vùng dữ liệu có giá trị `0xff`. Thao tác đọc, ghi chương trình và xóa của CPU đi qua controller. Scrambling bị tắt và đầu nối OTP dùng đáp ứng mô phỏng.
 
 ## Terminal UART
 
@@ -251,6 +268,21 @@ python3 -m serial.tools.miniterm /dev/pts/N 115200 --raw
 
 Nhấn **Enter** tại `csrng>` để sinh block tiếp theo từ trạng thái hiện tại. Dòng `Random (128 bits)` gồm bốn word 32 bit theo thứ tự CPU đọc thanh ghi `GENBITS`. Nhấn riêng phím **r** để gọi `HAL_CSRNG_Reseed()`. Khi thấy `Reseeded from ENTROPY_SRC.`, nhấn **Enter** để sinh block từ trạng thái vừa cập nhật. Có thể xem lại toàn bộ đầu ra ở `build/uart0.log`.
 
+## Ví dụ flash_ctrl
+
+Example `flash_ctrl` chạy firmware từ bank 0 và dùng trang cuối của bank 1 tại
+`0x2000f800` để thử xóa, ghi bốn word, đọc lại và so sánh. Lệnh ghi đi qua hai
+cửa sổ ghi 64 byte. Sau đó example xóa lại trang và kiểm tra các word đã ghi
+trở về `0xffffffff`. UART in `Flash demo PASS` khi toàn bộ thao tác thành công.
+
+```sh
+cd sw/example/flash_ctrl
+cmake --workflow --preset build
+cmake --build build --target run_vp
+```
+
+Xem `build/uart0.log` để theo dõi từng bước qua UART.
+
 ## Driver HAL
 
 Driver dùng handle có trường `Instance` chứa địa chỉ IP và các hàm `HAL_*`, cùng kiểu với UART. Các API polling trả `HAL_OK`, `HAL_ERROR` hoặc `HAL_TIMEOUT`. Header công khai nằm trong `sw/drivers/hal/include/`.
@@ -263,6 +295,7 @@ Driver dùng handle có trường `Instance` chứa địa chỉ IP và các hà
 | [Entropy source](sw/drivers/hal/include/cccd_hal_entropy_src.h) | Bật bộ điều hòa và chọn đường cấp seed cho CSRNG hoặc đọc seed 384 bit qua MMIO |
 | [CSRNG](sw/drivers/hal/include/cccd_hal_csrng.h) | Bật CSRNG, khởi tạo, reseed, sinh dữ liệu và giải phóng instance phần mềm |
 | [EDN](sw/drivers/hal/include/cccd_hal_edn.h) | Cấu hình auto-request, số block mỗi lệnh Generate và chu kỳ reseed |
+| [Flash](sw/drivers/hal/include/cccd_hal_flash.h) | Khởi tạo controller, cấu hình quyền vùng dữ liệu, xóa trang 2 KiB, ghi và đọc word 32 bit qua FIFO |
 
 Để cấp entropy cho AES hoặc KMAC, khởi tạo lần lượt `HAL_ENTROPY_SRC_Init()`, `HAL_CSRNG_Init()` và `HAL_EDN_Init()` trước khi gọi hàm khởi tạo của AES hoặc KMAC.
 
@@ -270,9 +303,9 @@ Driver dùng handle có trường `Instance` chứa địa chỉ IP và các hà
 
 - `hw/` ghép các IP OpenTitan và định nghĩa bản đồ địa chỉ dùng chung.
 - `sw/device/` chứa startup, linker script và cấu hình chip. `sw/drivers/hal/` chứa các driver HAL dùng chung, gồm UART HAL trên `dif_uart`. `sw/example/` chứa các firmware mẫu.
-- `vp/` chạy clock/reset, nạp ROM và dùng mô hình nối tiếp `uartdpi.sv` của OpenTitan với PTY Linux và tệp log. Khi hàng đợi PTY đầy, log vẫn nhận toàn bộ đầu ra UART.
+- `vp/` chạy clock/reset, nạp Boot ROM và flash, đồng thời dùng mô hình nối tiếp `uartdpi.sv` của OpenTitan với PTY Linux và tệp log. Khi hàng đợi PTY đầy, log vẫn nhận toàn bộ đầu ra UART.
 - `third_party/opentitan/` chứa RTL, UART DPI, UART DIF và định nghĩa thanh ghi đã sinh. Xem phiên bản nguồn và giấy phép trong [README của phần OpenTitan](third_party/opentitan/README.md).
-- `cmake/` cấu hình VP và LLVM cho firmware RV32. `sw/bin_to_vmem.py` chuyển firmware nhị phân thành ảnh ROM.
+- `cmake/` cấu hình VP và LLVM cho firmware RV32. `sw/bin_to_vmem.py` chuyển Boot ROM nhị phân thành VMEM.
 
 Khi công cụ nằm ở thư mục riêng, thêm các thư mục `bin/` vào `PATH` trước khi chạy workflow. Bạn cũng có thể lưu đường dẫn công cụ vào cấu hình CMake của example.
 

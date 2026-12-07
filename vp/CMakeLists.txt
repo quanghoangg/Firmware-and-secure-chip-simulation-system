@@ -17,6 +17,7 @@ endif()
 find_package(verilator CONFIG REQUIRED HINTS ENV VERILATOR_ROOT)
 
 foreach(name IN ITEMS ROM_BASE ROM_SIZE SRAM_BASE SRAM_SIZE UART0_BASE UART0_SIZE
+    FLASH_BASE FLASH_SIZE FLASH_CTRL_BASE FLASH_CTRL_SIZE
     AES_BASE AES_SIZE HMAC_BASE HMAC_SIZE KMAC_BASE KMAC_SIZE
     ENTROPY_SRC_BASE ENTROPY_SRC_SIZE CSRNG_BASE CSRNG_SIZE EDN_BASE EDN_SIZE)
   math(EXPR CCCD_${name}_DEC "${CCCD_${name}}")
@@ -28,6 +29,7 @@ target_compile_features(cccd-vp PRIVATE cxx_std_17)
 target_link_libraries(cccd-vp PRIVATE util)
 target_compile_definitions(cccd-vp PRIVATE
   "CCCD_DEFAULT_ROM=\"${CCCD_ROM}\""
+  "CCCD_DEFAULT_FLASH=\"${CCCD_FLASH}\""
   "CCCD_DEFAULT_LOG=\"${CMAKE_BINARY_DIR}/uart0.log\"")
 add_dependencies(cccd-vp cccd_firmware)
 
@@ -40,6 +42,7 @@ verilate(cccd-vp
   TOP_MODULE vp_top
   SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/rtl/opentitan.vlt"
+    "${CCCD_OPENTITAN_DIR}/hw/top_englishbreakfast/ip_autogen/flash_ctrl/lint/flash_ctrl.vlt"
     "${CCCD_OPENTITAN_DIR}/hw/ip/aes/lint/aes.vlt"
     "${CCCD_OPENTITAN_DIR}/hw/ip/hmac/lint/hmac.vlt"
     "${CCCD_OPENTITAN_DIR}/hw/ip/csrng/lint/csrng.vlt"
