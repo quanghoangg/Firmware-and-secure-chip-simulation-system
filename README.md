@@ -281,7 +281,14 @@ cmake --workflow --preset build
 cmake --build build --target run_vp
 ```
 
-Xem `build/uart0.log` để theo dõi từng bước qua UART.
+Mở terminal thứ hai và kết nối tới cổng PTY mà VP in ra. Thay `N` bằng số cổng.
+
+```sh
+python3 -m serial.tools.miniterm /dev/pts/N 115200 --raw
+```
+
+Tại dấu nhắc `flash>`, nhấn Enter để chạy demo. Kết quả xuất hiện ngay trong
+terminal và có thể nhấn Enter lần nữa để chạy lại. Log UART nằm ở `build/uart0.log`.
 
 ## Driver HAL
 
