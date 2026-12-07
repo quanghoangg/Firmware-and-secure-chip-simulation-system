@@ -26,22 +26,22 @@ endif()
 configure_file(device/cccd.ld.in "${generated}/firmware.ld" @ONLY)
 configure_file(device/dt_uart.h "${generated}/hw/top/dt/uart.h" COPYONLY)
 
-set(flash_driver drivers/hal/src/cccd_hal_flash.c)
 add_executable(${firmware_target}
   drivers/hal/src/cccd_hal_aes.c
   drivers/hal/src/cccd_hal_csrng.c
   drivers/hal/src/cccd_hal_edn.c
   drivers/hal/src/cccd_hal_entropy_src.c
-  ${flash_driver}
+  drivers/hal/src/cccd_hal_flash.c
   drivers/hal/src/cccd_hal_hmac.c
   drivers/hal/src/cccd_hal_kmac.c
+  drivers/hal/src/cccd_hal_otbn.c
   drivers/hal/src/cccd_hal_uart.c
   "${CCCD_FIRMWARE_SOURCE}"
   "${opentitan_dir}/sw/device/lib/dif/autogen/dif_uart_autogen.c"
   "${opentitan_dir}/sw/device/lib/base/math.c"
   "${opentitan_dir}/sw/device/lib/dif/dif_uart.c"
 )
-add_executable(boot_rom boot_rom.c ${flash_driver})
+add_executable(boot_rom boot_rom.c)
 function(configure_image target script)
   target_sources(${target} PRIVATE device/startup_cccd.S device/system_cccd.c)
   set_target_properties(${target} PROPERTIES SUFFIX ".elf")

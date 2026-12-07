@@ -39,3 +39,6 @@ lint_off -rule SYMRSVDWORD -file "*/top_englishbreakfast/ip_autogen/pwrmgr/rtl/p
 lint_off -rule SYMRSVDWORD -file "*/top_englishbreakfast/ip_autogen/pwrmgr/rtl/pwrmgr_reg_pkg.sv" -lines 160
 // Combined forward and return paths of the flash program FIFO TL gate.
 lint_off -rule UNOPTFLAT -file "*/tlul/rtl/tlul_lc_gate.sv" -match "*u_prog_tl_gate.tl_h2d_int*"
+
+// The CRC stage array has forward-only dependencies between elements.
+lint_off -rule UNOPTFLAT -file "*/prim/rtl/prim_crc32.sv" -match "*u_mem_load_crc32.crc_stages*"

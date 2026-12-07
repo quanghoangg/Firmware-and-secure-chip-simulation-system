@@ -197,13 +197,43 @@ module cccd_top (
     .intr_hmac_done_o(), .intr_fifo_empty_o(), .intr_hmac_err_o(), .idle_o()
   );
 
+  // OTBN is the fourth application endpoint in OpenTitan's default KMAC map.
+  kmac_pkg::app_req_t [3:0] kmac_app_req;
+  kmac_pkg::app_rsp_t [3:0] kmac_app_rsp;
+  assign kmac_app_req[2:0] = '0;
+
+  // The VP models OTP's handshake with fixed scrambling material.
+  otp_ctrl_pkg::otbn_otp_key_req_t otbn_key_req;
+  otp_ctrl_pkg::otbn_otp_key_rsp_t otbn_key_rsp;
+  assign otbn_key_rsp = '{ack: otbn_key_req.req, key: otbn_pkg::RndCnstOtbnKeyDefault,
+                          nonce: otbn_pkg::RndCnstOtbnNonceDefault, seed_valid: 1'b1};
+
+  otbn #(.AlertAsyncOn('0)) u_otbn (
+    .clk_i, .rst_ni,
+    .tl_i(device_request[OtbnDevice]), .tl_o(device_response[OtbnDevice]),
+    .idle_o(), .intr_done_o(),
+    .alert_rx_i({otbn_reg_pkg::NumAlerts{prim_alert_pkg::ALERT_RX_DEFAULT}}), .alert_tx_o(),
+    .lc_escalate_en_i(lc_ctrl_pkg::Off), .lc_rma_req_i(lc_ctrl_pkg::Off), .lc_rma_ack_o(),
+    .ram_cfg_imem_i(prim_ram_1p_pkg::RAM_1P_CFG_REQ_DEFAULT),
+    .ram_cfg_dmem_i(prim_ram_1p_pkg::RAM_1P_CFG_REQ_DEFAULT),
+    .ram_cfg_imem_o(), .ram_cfg_dmem_o(),
+    .clk_edn_i(clk_i), .rst_edn_ni(rst_ni),
+    .edn_rnd_o(entropy_request[EdnOtbnRndEndpoint]), .edn_rnd_i(entropy_response[EdnOtbnRndEndpoint]),
+    .edn_urnd_o(entropy_request[EdnOtbnUrndEndpoint]),
+    .edn_urnd_i(entropy_response[EdnOtbnUrndEndpoint]),
+    .clk_otp_i(clk_i), .rst_otp_ni(rst_ni), .otbn_otp_key_o(otbn_key_req),
+    .otbn_otp_key_i(otbn_key_rsp), .keymgr_key_i(keymgr_dpe_pkg::WIDE_HW_KEY_REQ_DEFAULT),
+    .kmac_app_o(kmac_app_req[3]), .kmac_app_i(kmac_app_rsp[3]),
+    .keymgr_app_i('0), .keymgr_app_o(), .keymgr_sensitive_key_i(MuBi4False)
+  );
+
   kmac #(.AlertAsyncOn('0)) u_kmac (
     .clk_i, .rst_ni, .rst_shadowed_ni(rst_ni),
     .clk_edn_i(clk_i), .rst_edn_ni(rst_ni),
     .tl_i(device_request[KmacDevice]), .tl_o(device_response[KmacDevice]),
     .alert_rx_i({kmac_reg_pkg::NumAlerts{prim_alert_pkg::ALERT_RX_DEFAULT}}), .alert_tx_o(),
     .keymgr_key_i(keymgr_dpe_pkg::HW_KEY_REQ_DEFAULT),
-    .app_i('0), .app_o(),
+    .app_i(kmac_app_req), .app_o(kmac_app_rsp),
     .entropy_o(entropy_request[EdnKmacEndpoint]),
     .entropy_i(entropy_response[EdnKmacEndpoint]),
     .lc_escalate_en_i(lc_ctrl_pkg::Off),

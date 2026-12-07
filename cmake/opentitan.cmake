@@ -13,6 +13,7 @@ set(_entropy_src "hw/ip/entropy_src/rtl")
 set(_csrng "hw/ip/csrng/rtl")
 set(_flash "hw/top_englishbreakfast/ip_autogen/flash_ctrl/rtl")
 set(_edn "hw/ip/edn/rtl")
+set(_otbn "hw/ip/otbn/rtl")
 
 # Packages are compiled in dependency order. Verilator resolves RTL modules
 # from the same IP directories below as it elaborates the design.
@@ -58,6 +59,8 @@ set(_packages
   "${_generic}/prim_ram_2p_pkg.sv"
   "hw/ip/prim_generic/rtl/prim_ram_1r1w_pkg.sv"
   "hw/ip/otp_ctrl/rtl/otp_ctrl_pkg.sv"
+  "${_otbn}/otbn_reg_pkg.sv"
+  "${_otbn}/otbn_pkg.sv"
   "hw/ip/rv_dm/rtl/jtag_pkg.sv"
   "hw/top_englishbreakfast/ip_autogen/pwrmgr/rtl/pwrmgr_reg_pkg.sv"
   "hw/top_englishbreakfast/ip_autogen/pwrmgr/rtl/pwrmgr_pkg.sv"
@@ -70,7 +73,7 @@ set(_packages
 list(TRANSFORM _packages PREPEND "${CCCD_OPENTITAN_DIR}/")
 set(OPENTITAN_RTL_PACKAGES ${_packages})
 foreach(directory IN ITEMS "${_prim}" "${_generic}" "${_tlul}" "${_ibex}" "${_uart}"
-    "${_aes}" "${_hmac}" "${_kmac}" "${_entropy_src}" "${_csrng}" "${_edn}" "${_flash}")
+    "${_aes}" "${_hmac}" "${_kmac}" "${_entropy_src}" "${_csrng}" "${_edn}" "${_flash}" "${_otbn}")
   list(APPEND OPENTITAN_RTL_ARGS -y "${CCCD_OPENTITAN_DIR}/${directory}"
     "-I${CCCD_OPENTITAN_DIR}/${directory}")
 endforeach()

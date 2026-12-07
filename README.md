@@ -290,6 +290,24 @@ python3 -m serial.tools.miniterm /dev/pts/N 115200 --raw
 Tại dấu nhắc `flash>`, nhấn Enter để chạy demo. Kết quả xuất hiện ngay trong
 terminal và có thể nhấn Enter lần nữa để chạy lại. Log UART nằm ở `build/uart0.log`.
 
+## Ví dụ OTBN
+
+OTBN được ánh xạ tại `0x40010000` trên TL-UL. SoC nối hai cổng entropy RND và URND
+vào EDN, và nối cổng ứng dụng OTBN vào KMAC. VP dùng đáp ứng OTP mô phỏng với
+giá trị scrambling cố định.
+
+```sh
+cd sw/example/otbn
+cmake --workflow --preset build
+cmake --build build --target run_vp
+```
+
+Mở cổng `/dev/pts/N` mà VP báo bằng
+`python3 -m serial.tools.miniterm /dev/pts/N 115200 --raw`. Tại dấu nhắc
+`otbn>`, nhấn Enter để xác minh vector ECDSA-P256 của OpenTitan. Nhấn `n`
+để đổi một bit trong digest và kiểm tra chữ ký bị từ chối. Ibex nạp chương trình
+và dữ liệu vào OTBN, rồi đọc kết quả để so sánh giá trị R.
+
 ## Driver HAL
 
 Driver dùng handle có trường `Instance` chứa địa chỉ IP và các hàm `HAL_*`, cùng kiểu với UART. Các API polling trả `HAL_OK`, `HAL_ERROR` hoặc `HAL_TIMEOUT`. Header công khai nằm trong `sw/drivers/hal/include/`.
@@ -303,6 +321,7 @@ Driver dùng handle có trường `Instance` chứa địa chỉ IP và các hà
 | [CSRNG](sw/drivers/hal/include/cccd_hal_csrng.h) | Bật CSRNG, khởi tạo, reseed, sinh dữ liệu và giải phóng instance phần mềm |
 | [EDN](sw/drivers/hal/include/cccd_hal_edn.h) | Cấu hình auto-request, số block mỗi lệnh Generate và chu kỳ reseed |
 | [Flash](sw/drivers/hal/include/cccd_hal_flash.h) | Khởi tạo controller, cấu hình quyền vùng dữ liệu, xóa trang 2 KiB, ghi và đọc word 32 bit qua FIFO |
+| [OTBN](sw/drivers/hal/include/cccd_hal_otbn.h) | Nạp IMEM, đọc/ghi DMEM và chạy chương trình OTBN qua polling |
 
 Để cấp entropy cho AES hoặc KMAC, khởi tạo lần lượt `HAL_ENTROPY_SRC_Init()`, `HAL_CSRNG_Init()` và `HAL_EDN_Init()` trước khi gọi hàm khởi tạo của AES hoặc KMAC.
 

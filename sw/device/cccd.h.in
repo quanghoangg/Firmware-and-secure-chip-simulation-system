@@ -22,6 +22,7 @@
 #define CCCD_CSRNG_SIZE @CCCD_CSRNG_SIZE@u
 #define CCCD_EDN_BASE ((uintptr_t)@CCCD_EDN_BASE@u)
 #define CCCD_EDN_SIZE @CCCD_EDN_SIZE@u
+#define CCCD_OTBN_BASE ((uintptr_t)@CCCD_OTBN_BASE@u)
 #define CCCD_CLOCK_HZ @CCCD_CLOCK_HZ@u
 #define CCCD_UART_BAUD @CCCD_UART_BAUD@u
 

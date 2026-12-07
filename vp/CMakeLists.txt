@@ -17,7 +17,7 @@ endif()
 find_package(verilator CONFIG REQUIRED HINTS ENV VERILATOR_ROOT)
 
 foreach(name IN ITEMS ROM_BASE ROM_SIZE SRAM_BASE SRAM_SIZE UART0_BASE UART0_SIZE
-    FLASH_BASE FLASH_SIZE FLASH_CTRL_BASE FLASH_CTRL_SIZE
+    FLASH_BASE FLASH_SIZE FLASH_CTRL_BASE FLASH_CTRL_SIZE OTBN_BASE OTBN_SIZE
     AES_BASE AES_SIZE HMAC_BASE HMAC_SIZE KMAC_BASE KMAC_SIZE
     ENTROPY_SRC_BASE ENTROPY_SRC_SIZE CSRNG_BASE CSRNG_SIZE EDN_BASE EDN_SIZE)
   math(EXPR CCCD_${name}_DEC "${CCCD_${name}}")
@@ -43,6 +43,7 @@ verilate(cccd-vp
   SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/rtl/opentitan.vlt"
     "${CCCD_OPENTITAN_DIR}/hw/top_englishbreakfast/ip_autogen/flash_ctrl/lint/flash_ctrl.vlt"
+    "${CCCD_OPENTITAN_DIR}/hw/ip/otbn/lint/otbn.vlt"
     "${CCCD_OPENTITAN_DIR}/hw/ip/aes/lint/aes.vlt"
     "${CCCD_OPENTITAN_DIR}/hw/ip/hmac/lint/hmac.vlt"
     "${CCCD_OPENTITAN_DIR}/hw/ip/csrng/lint/csrng.vlt"
