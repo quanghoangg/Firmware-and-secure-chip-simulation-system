@@ -210,6 +210,9 @@ static const uint32_t kP256Dmem[280] = {
 enum {
   kP256DigestOffset = 0x0,
   kP256SignatureROffset = 0x20,
+  kP256SignatureSOffset = 0x40,
+  kP256PublicXOffset = 0x60,
+  kP256PublicYOffset = 0x80,
   kP256RecoveredROffset = 0xa0,
   kP256StatusOffset = 0x360,
 };

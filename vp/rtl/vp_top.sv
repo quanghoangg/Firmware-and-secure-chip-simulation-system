@@ -83,10 +83,13 @@ module vp_top (
   `undef CCCD_AES_CIPHER
 `endif
 
-  export "DPI-C" task cccd_load_rom;
-  task cccd_load_rom(input string path);
-    u_chip.u_rom.simutil_memload(path);
-  endtask
+  // The VP executable supplies the ROM contents before the first clock edge.
+  import "DPI-C" pure function int unsigned cccd_boot_rom_word(input int unsigned index);
+  initial begin
+    for (int unsigned index = 0; index < RomSize / 4; index++) begin
+      u_chip.u_rom.mem[index] = cccd_boot_rom_word(index);
+    end
+  end
 
   // The generic macro has two banks of 64-bit data words plus metadata.
   // Only the data partition is preloaded. Runtime accesses go through the PHY.

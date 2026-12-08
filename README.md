@@ -13,7 +13,7 @@ cd sw/example/uart_echo
 cmake --workflow --preset build
 ```
 
-Thư mục `build/` nằm trong example. Boot ROM nằm ở `build/sw/boot_rom.vmem`. Image flash là `build/sw/uart_echo.bin`. Hai file ELF tương ứng dùng để tra symbol và địa chỉ. VP nằm tại `build/vp/cccd-vp`.
+Thư mục `build/` nằm trong example. Boot ROM được nhúng vào `build/vp/cccd-vp` khi build VP. Image flash nằm ở `build/sw/uart_echo.bin`. Các file ELF tương ứng dùng để tra symbol và địa chỉ.
 
 Để chạy VP, dùng target `run_vp` từ cùng thư mục example. Target này cũng build lại khi mã nguồn thay đổi.
 
@@ -33,10 +33,10 @@ screen /dev/pts/N
 tail -F build/uart0.log
 ```
 
-Dừng VP bằng Ctrl+C ở terminal chạy mô phỏng. VP mặc định nạp hai image của example đang build. Để chỉ định từng image từ thư mục example, chạy:
+Dừng VP bằng Ctrl+C ở terminal chạy mô phỏng. VP mặc định nạp image flash của example. Để chọn image flash khác, chạy từ thư mục example.
 
 ```sh
-build/vp/cccd-vp --rom build/sw/boot_rom.vmem --flash build/sw/uart_echo.bin
+build/vp/cccd-vp --flash build/sw/uart_echo.bin
 ```
 
 ## Bản đồ bộ nhớ khi boot
@@ -48,7 +48,7 @@ build/vp/cccd-vp --rom build/sw/boot_rom.vmem --flash build/sw/uart_echo.bin
 | Flash dữ liệu | `0x20000000` | 64 KiB, hai bank 32 KiB |
 | Thanh ghi `flash_ctrl` | `0x40008000` | 512 byte |
 
-VP nạp Boot ROM và image flash trước khi nhả reset. Ibex bắt đầu tại `0x00040080`. Boot ROM ghi `INIT`, chờ `STATUS.INITIALIZED`, bật quyền đọc mặc định, ghi `EXEC` và chuyển đến `0x20000080`. Startup của firmware cài vector ngắt, chép `.data` từ flash vào SRAM, xóa `.bss` rồi gọi `main`. Luồng này khởi động trực tiếp, chưa xác minh chữ ký.
+Khi bắt đầu mô phỏng, vùng Boot ROM chứa mã đã nhúng trong VP. VP nạp image flash từ file trước khi nhả reset. Ibex bắt đầu tại `0x00040080`. Với cấu hình build thường, Boot ROM ghi `INIT`, chờ `STATUS.INITIALIZED`, bật quyền đọc mặc định, ghi `EXEC` và chuyển đến `0x20000080`. Startup của firmware cài vector ngắt, chép `.data` từ flash vào SRAM, xóa `.bss` rồi gọi `main`.
 
 Trong VP, `prim_flash` mô phỏng bộ nhớ vật lý. Mỗi lần chạy mới, các byte còn lại của vùng dữ liệu có giá trị `0xff`. Thao tác đọc, ghi chương trình và xóa của CPU đi qua controller. Scrambling bị tắt và đầu nối OTP dùng đáp ứng mô phỏng.
 
@@ -289,6 +289,61 @@ python3 -m serial.tools.miniterm /dev/pts/N 115200 --raw
 
 Tại dấu nhắc `flash>`, nhấn Enter để chạy demo. Kết quả xuất hiện ngay trong
 terminal và có thể nhấn Enter lần nữa để chạy lại. Log UART nằm ở `build/uart0.log`.
+
+## Secure boot
+
+Example `secure_boot` build Boot ROM và firmware UART echo đã ký. Boot ROM đọc
+flash qua MMIO, tính SHA-256 bằng khối HMAC và chạy bộ xác minh ECDSA-P256 trên
+OTBN. Khóa công khai nằm trong Boot ROM. Boot ROM khóa quyền ghi và xóa flash,
+giới hạn vùng thực thi bằng PMP, rồi mở `EXEC` khi chữ ký hợp lệ.
+
+```sh
+cd sw/example/secure_boot
+cmake --workflow --preset build
+cmake --build build --target run_vp
+```
+
+Mã Boot ROM và khóa công khai đã nằm trong `build/vp/cccd-vp`. Khi chạy, VP nạp
+`build/sw/uart_echo.signed.bin` vào flash. UART in
+`SECURE_BOOT_OK` trước banner của app hoặc `SECURE_BOOT_FAIL` khi từ chối image.
+Có thể kiểm tra log tại `build/uart0.log` hoặc mở PTY như các example khác.
+Thay mã Boot ROM hoặc khóa công khai cần build lại VP.
+
+CMake tạo khóa thử trong `build/sw/boot-test-key.pem`. Để dùng khóa P-256 đã có,
+configure với `-DCCCD_BOOT_SIGNING_KEY=/path/to/key.pem`. Giữ khóa riêng ở môi
+trường build và ký. Boot ROM chỉ nhúng tọa độ khóa công khai. Nếu đã có
+firmware và khóa tương ứng với Boot ROM, có thể ký từ thư mục gốc repo rồi dùng
+`cccd-vp --flash` để thử image đó với cùng bản VP đã build.
+
+```sh
+python3 sw/sign_fw.py sign /path/to/key.pem firmware.bin firmware.signed.bin
+```
+
+Manifest bắt đầu tại `0x2000f800`, gồm magic, phiên bản định dạng, độ dài
+firmware, offset điểm vào, và chữ ký P-256 dạng `r || s` little-endian.
+Chữ ký bao phủ firmware đã căn 4 byte và 16 byte metadata. Điểm vào vẫn là
+`0x20000080`. Giới hạn firmware là 62 KiB, dành trang cuối 2 KiB cho manifest.
+
+Chạy `ctest --test-dir build --output-on-failure` từ thư mục example
+`secure_boot` để kiểm tra image hợp lệ, image chưa ký, sai khóa và dữ liệu hoặc
+chữ ký bị thay đổi.
+
+Để bật secure boot cho một example khác, chẳng hạn `uart_echo`, chạy từ thư
+mục example đó.
+
+```sh
+cmake --workflow --preset build-secure-boot
+cmake --build --preset build-secure-boot --target run_vp
+```
+
+Preset này đặt `CCCD_SECURE_BOOT=ON`, dùng cấu hình `Release` và lưu image
+cùng cấu hình CMake ở `build/secure-boot`. Log UART là
+`build/secure-boot/uart0.log`. Nếu cần khóa ký riêng, chạy
+`cmake --preset ninja-secure-boot -DCCCD_BOOT_SIGNING_KEY=/path/to/key.pem`
+trước khi build. Profile secure boot khóa ghi/xóa flash và khởi tạo chuỗi entropy
+cho OTBN, nên ứng dụng cần dùng flash ở chế độ chỉ đọc và tái sử dụng chuỗi
+entropy đã khởi tạo. Bản triển khai này dùng OTP và entropy mô phỏng của VP.
+Chống rollback cần một bộ đếm hoặc phiên bản tối thiểu được bảo vệ trên thiết bị.
 
 ## Ví dụ OTBN
 

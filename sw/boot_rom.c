@@ -2,6 +2,10 @@
 #include "hw/top/flash_ctrl_regs.h"
 #include "sw/device/lib/base/multibits.h"
 
+#ifdef CCCD_SECURE_BOOT
+#include "secure_boot.h"
+#endif
+
 #define FLASH_REG32(offset) (*(volatile uint32_t *)(CCCD_FLASH_CTRL_BASE + (offset)))
 
 int main(void) {
@@ -21,7 +25,15 @@ int main(void) {
   FLASH_REG32(FLASH_CTRL_DEFAULT_REGION_REG_OFFSET) =
       (FLASH_CTRL_DEFAULT_REGION_REG_RESVAL & ~read_mask) |
       (kMultiBitBool4True << FLASH_CTRL_DEFAULT_REGION_RD_EN_OFFSET);
+#ifdef CCCD_SECURE_BOOT
+  if (!secure_boot_verify()) {
+    return 1;
+  }
+#endif
   FLASH_REG32(FLASH_CTRL_EXEC_REG_OFFSET) = FLASH_CTRL_PARAM_EXEC_EN;
+#ifdef CCCD_SECURE_BOOT
+  __asm__ volatile("fence.i" ::: "memory");
+#endif
   ((void (*)(void))CCCD_FLASH_ENTRY)();
   return 1;
 }

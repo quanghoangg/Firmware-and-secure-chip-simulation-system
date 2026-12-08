@@ -24,11 +24,19 @@ foreach(name IN ITEMS ROM_BASE ROM_SIZE SRAM_BASE SRAM_SIZE UART0_BASE UART0_SIZ
 endforeach()
 configure_file(../hw/rtl/cccd_soc_pkg.sv.in cccd_soc_pkg.sv @ONLY)
 
-add_executable(cccd-vp src/main.cpp src/uart_pty.cpp)
+set(embedded_rom "${CMAKE_CURRENT_BINARY_DIR}/boot_rom.cpp")
+set(embed_tool "${CMAKE_CURRENT_SOURCE_DIR}/embed_boot_rom.py")
+add_custom_command(
+  OUTPUT "${embedded_rom}"
+  COMMAND "${Python3_EXECUTABLE}" "${embed_tool}"
+    "${CCCD_ROM_BINARY}" "${embedded_rom}" "${CCCD_ROM_SIZE_DEC}"
+  DEPENDS "${CCCD_ROM_BINARY}" "${embed_tool}"
+  VERBATIM)
+
+add_executable(cccd-vp src/main.cpp src/uart_pty.cpp "${embedded_rom}")
 target_compile_features(cccd-vp PRIVATE cxx_std_17)
 target_link_libraries(cccd-vp PRIVATE util)
 target_compile_definitions(cccd-vp PRIVATE
-  "CCCD_DEFAULT_ROM=\"${CCCD_ROM}\""
   "CCCD_DEFAULT_FLASH=\"${CCCD_FLASH}\""
   "CCCD_DEFAULT_LOG=\"${CMAKE_BINARY_DIR}/uart0.log\"")
 add_dependencies(cccd-vp cccd_firmware)
@@ -69,12 +77,12 @@ add_custom_target(run_vp
   VERBATIM
 )
 
-if(BUILD_TESTING AND CCCD_FIRMWARE_NAME STREQUAL "uart_echo")
+if(BUILD_TESTING AND NOT CCCD_SECURE_BOOT AND CCCD_FIRMWARE_NAME STREQUAL "uart_echo")
   add_test(NAME cccd.uart_echo
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/uart_echo.py"
       "$<TARGET_FILE:cccd-vp>")
   set_tests_properties(cccd.uart_echo PROPERTIES TIMEOUT 20)
-elseif(BUILD_TESTING AND CCCD_FIRMWARE_NAME STREQUAL "sha256")
+elseif(BUILD_TESTING AND NOT CCCD_SECURE_BOOT AND CCCD_FIRMWARE_NAME STREQUAL "sha256")
   add_test(NAME cccd.sha256
     COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/sha256.py"
       "$<TARGET_FILE:cccd-vp>")

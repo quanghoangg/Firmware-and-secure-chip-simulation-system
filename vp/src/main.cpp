@@ -1,7 +1,6 @@
 #include <charconv>
 #include <csignal>
 #include <cstdint>
-#include <filesystem>
 #include <iostream>
 #include <string>
 #include <string_view>
@@ -17,13 +16,12 @@ void Stop(int) { stop_requested = 1; }
 
 struct Options {
   std::string flash = CCCD_DEFAULT_FLASH;
-  std::string rom = CCCD_DEFAULT_ROM;
   std::string uart_log = CCCD_DEFAULT_LOG;
   std::uint64_t cycles = 0;
 };
 
 void PrintUsage(std::ostream &out) {
-  out << "Usage: cccd-vp [--rom BOOT.vmem] [--flash FW.bin] [--uart-log FILE] [--cycles COUNT]\n";
+  out << "Usage: cccd-vp [--flash FW.bin] [--uart-log FILE] [--cycles COUNT]\n";
 }
 
 bool ParseOptions(int argc, char **argv, Options &options) {
@@ -33,9 +31,7 @@ bool ParseOptions(int argc, char **argv, Options &options) {
       return false;
     }
     const std::string_view value = argv[++i];
-    if (option == "--rom") {
-      options.rom = value;
-    } else if (option == "--flash") {
+    if (option == "--flash") {
       options.flash = value;
     } else if (option == "--uart-log") {
       options.uart_log = value;
@@ -64,11 +60,6 @@ int main(int argc, char **argv) {
     PrintUsage(std::cerr);
     return 2;
   }
-  if (!std::filesystem::is_regular_file(options.rom)) {
-    std::cerr << "Cannot open ROM image: " << options.rom << '\n';
-    return 2;
-  }
-
   std::signal(SIGINT, Stop);
   std::signal(SIGTERM, Stop);
 
@@ -87,12 +78,11 @@ int main(int argc, char **argv) {
 
   const svScope scope = svGetScopeFromName("TOP.vp_top");
   if (scope == nullptr) {
-    std::cerr << "Cannot locate the ROM loader in vp_top\n";
+    std::cerr << "Cannot locate the flash loader in vp_top\n";
     top.final();
     return 1;
   }
   svSetScope(scope);
-  cccd_load_rom(options.rom.c_str());
 
   if (!cccd_load_flash(options.flash.c_str())) {
     std::cerr << "Cannot load flash image (unreadable, empty or oversized): " << options.flash << '\n';
