@@ -47,6 +47,7 @@ build/vp/cccd-vp --flash build/sw/uart_echo.bin
 | SRAM | `0x10000000` | 16 KiB |
 | Flash dữ liệu | `0x20000000` | 64 KiB, hai bank 32 KiB |
 | Thanh ghi `flash_ctrl` | `0x40008000` | 512 byte |
+| Thanh ghi ISO 7816 contact | `0x40009000` | 4 KiB |
 
 Khi bắt đầu mô phỏng, vùng Boot ROM chứa mã đã nhúng trong VP. VP nạp image flash từ file trước khi nhả reset. Ibex bắt đầu tại `0x00040080`. Với cấu hình build thường, Boot ROM ghi `INIT`, chờ `STATUS.INITIALIZED`, bật quyền đọc mặc định, ghi `EXEC` và chuyển đến `0x20000080`. Startup của firmware cài vector ngắt, chép `.data` từ flash vào SRAM, xóa `.bss` rồi gọi `main`.
 
@@ -267,6 +268,43 @@ python3 -m serial.tools.miniterm /dev/pts/N 115200 --raw
 ```
 
 Nhấn **Enter** tại `csrng>` để sinh block tiếp theo từ trạng thái hiện tại. Dòng `Random (128 bits)` gồm bốn word 32 bit theo thứ tự CPU đọc thanh ghi `GENBITS`. Nhấn riêng phím **r** để gọi `HAL_CSRNG_Reseed()`. Khi thấy `Reseeded from ENTROPY_SRC.`, nhấn **Enter** để sinh block từ trạng thái vừa cập nhật. Có thể xem lại toàn bộ đầu ra ở `build/uart0.log`.
+
+## Ví dụ ISO 7816 contact
+
+Example `iso7816_contact` mô phỏng CCCD ở vai trò thẻ T=0. Đầu đọc trong VP cấp
+clock 3,6864 MHz và điều khiển `RST`, rồi trao đổi từng bit trên đường `I/O` bán
+song công. IP phía thẻ phát ATR `3B 00` ngay cả khi Ibex còn chạy Boot ROM.
+Firmware dùng HAL MMIO và lớp T=0 để xử lý `SELECT AID` cho AID demo
+`F0 43 43 43 44 01` và lệnh đọc phiên bản `80 CA 00 00 01`.
+
+```sh
+cd sw/example/iso7816_contact
+cmake --workflow --preset build
+cmake --build --preset build --target run_vp
+```
+
+Đầu đọc tự chạy một phiên và in `ISO7816 PASS` trong terminal nếu các phản hồi
+đúng. Nó kiểm tra thời điểm bắt đầu ATR, parity, mã trạng thái khi chưa chọn ứng
+dụng hoặc gửi sai độ dài, rồi chọn AID và đọc phiên bản. Để chạy cùng phiên qua
+Secure Boot, dùng preset sau.
+
+```sh
+cmake --workflow --preset build-secure-boot
+cmake --build --preset build-secure-boot --target run_vp
+```
+
+IP phát ATR tự động. FIFO nhận giữ header T=0 đầu tiên trong lúc ROM xác minh
+firmware. Software đọc/ghi qua ba thanh ghi 32 bit.
+
+| Offset | Thanh ghi | Nội dung |
+| --- | --- | --- |
+| `0x00` | `STATUS` | Bit 0 phiên hoạt động, bit 1 ATR hoàn tất, bit 2 RX có dữ liệu, bit 3 TX có chỗ, bit 4 RX tràn. |
+| `0x04` | `RXDATA` | Đọc và lấy một byte khỏi FIFO. Bit 31 dữ liệu hợp lệ, bit 8 lỗi parity hoặc framing, bit 7–0 là byte nhận. |
+| `0x08` | `TXDATA` | Ghi byte cần phát vào bit 7–0. |
+
+Bản demo dùng direct convention, 372 chu kỳ clock đầu đọc mỗi ETU và polling.
+Khi gặp lỗi ký tự, firmware chờ đầu đọc reset phiên. Phạm vi còn lại của chuẩn
+gồm PPS, T=1, cơ chế truyền lại ký tự và lớp điện của tiếp điểm vật lý.
 
 ## Ví dụ flash_ctrl
 

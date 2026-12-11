@@ -18,6 +18,7 @@ find_package(verilator CONFIG REQUIRED HINTS ENV VERILATOR_ROOT)
 
 foreach(name IN ITEMS ROM_BASE ROM_SIZE SRAM_BASE SRAM_SIZE UART0_BASE UART0_SIZE
     FLASH_BASE FLASH_SIZE FLASH_CTRL_BASE FLASH_CTRL_SIZE OTBN_BASE OTBN_SIZE
+    ISO7816_BASE ISO7816_SIZE
     AES_BASE AES_SIZE HMAC_BASE HMAC_SIZE KMAC_BASE KMAC_SIZE
     ENTROPY_SRC_BASE ENTROPY_SRC_SIZE CSRNG_BASE CSRNG_SIZE EDN_BASE EDN_SIZE)
   math(EXPR CCCD_${name}_DEC "${CCCD_${name}}")
@@ -41,6 +42,11 @@ target_compile_definitions(cccd-vp PRIVATE
   "CCCD_DEFAULT_LOG=\"${CMAKE_BINARY_DIR}/uart0.log\"")
 add_dependencies(cccd-vp cccd_firmware)
 
+if(CCCD_FIRMWARE_NAME STREQUAL "iso7816_contact")
+  target_sources(cccd-vp PRIVATE src/iso7816_reader.cpp)
+  target_compile_definitions(cccd-vp PRIVATE CCCD_ISO7816_READER=1)
+endif()
+
 if(CCCD_FIRMWARE_NAME STREQUAL "aes")
   set(aes_trace_arg +define+CCCD_AES_ROUND_TRACE)
 endif()
@@ -62,6 +68,8 @@ verilate(cccd-vp
     ${OPENTITAN_RTL_PACKAGES}
     "${CMAKE_CURRENT_BINARY_DIR}/cccd_soc_pkg.sv"
     "${CMAKE_CURRENT_SOURCE_DIR}/../hw/rtl/cccd_bus.sv"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../hw/rtl/cccd_iso7816.sv"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../hw/rtl/cccd_iso7816_serial.sv"
     "${CMAKE_CURRENT_SOURCE_DIR}/../hw/rtl/cccd_top.sv"
     "${CCCD_OPENTITAN_DIR}/hw/dv/dpi/uartdpi/uartdpi.sv"
     "${CMAKE_CURRENT_SOURCE_DIR}/rtl/vp_top.sv"
@@ -77,7 +85,10 @@ add_custom_target(run_vp
   VERBATIM
 )
 
-if(BUILD_TESTING AND NOT CCCD_SECURE_BOOT AND CCCD_FIRMWARE_NAME STREQUAL "uart_echo")
+if(BUILD_TESTING AND CCCD_FIRMWARE_NAME STREQUAL "iso7816_contact")
+  add_test(NAME cccd.iso7816_contact COMMAND "$<TARGET_FILE:cccd-vp>")
+  set_tests_properties(cccd.iso7816_contact PROPERTIES TIMEOUT 180)
+elseif(BUILD_TESTING AND NOT CCCD_SECURE_BOOT AND CCCD_FIRMWARE_NAME STREQUAL "uart_echo")
   add_test(NAME cccd.uart_echo
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/uart_echo.py"
       "$<TARGET_FILE:cccd-vp>")

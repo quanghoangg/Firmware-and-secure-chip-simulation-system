@@ -37,9 +37,11 @@ add_executable(${firmware_target}
   drivers/hal/src/cccd_hal_entropy_src.c
   drivers/hal/src/cccd_hal_flash.c
   drivers/hal/src/cccd_hal_hmac.c
+  drivers/hal/src/cccd_hal_iso7816.c
   drivers/hal/src/cccd_hal_kmac.c
   drivers/hal/src/cccd_hal_otbn.c
   drivers/hal/src/cccd_hal_uart.c
+  drivers/hal/src/cccd_iso7816_t0.c
   "${CCCD_FIRMWARE_SOURCE}"
   "${opentitan_dir}/sw/device/lib/dif/autogen/dif_uart_autogen.c"
   "${opentitan_dir}/sw/device/lib/base/math.c"

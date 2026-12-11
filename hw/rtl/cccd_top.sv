@@ -3,6 +3,11 @@ module cccd_top (
   input logic rst_ni,
   input logic uart_rx_i,
   output logic uart_tx_o,
+  input logic card_clk_i,
+  input logic card_rst_ni,
+  input logic card_io_i,
+  output logic card_io_o,
+  output logic card_io_en_o,
   input logic entropy_rng_valid_i,
   input logic [3:0] entropy_rng_bits_i,
   output logic entropy_rng_enable_o,
@@ -82,6 +87,11 @@ module cccd_top (
     .clk_i, .rst_ni,
     .host_i(host_request), .host_o(host_response),
     .device_o(device_request), .device_i(device_response)
+  );
+
+  cccd_iso7816 u_iso7816 (
+    .clk_i, .rst_ni, .tl_i(device_request[Iso7816Device]), .tl_o(device_response[Iso7816Device]),
+    .card_clk_i, .card_rst_ni, .card_io_i, .card_io_o, .card_io_en_o
   );
 
   localparam int RomWords = RomSize / 4;

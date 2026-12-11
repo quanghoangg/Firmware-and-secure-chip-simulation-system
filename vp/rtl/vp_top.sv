@@ -1,11 +1,18 @@
 module vp_top (
   input logic clk_i,
   input logic rst_ni,
+  input logic card_clk_i,
+  input logic card_rst_ni,
+  input logic reader_drive_low_i,
+  output logic contact_io_o,
   output logic cpu_fault_o
 );
   import cccd_soc_pkg::*;
 
   logic uart_rx, uart_tx;
+  logic card_io, card_io_en;
+  // One digital, pulled-up I/O line shared by the reader and card.
+  assign contact_io_o = !reader_drive_low_i && (!card_io_en || card_io);
   logic entropy_rng_enable;
   logic [3:0] entropy_rng_bits;
 
@@ -19,6 +26,8 @@ module vp_top (
   cccd_top u_chip (
     .clk_i, .rst_ni, .cpu_fault_o,
     .uart_rx_i(uart_rx), .uart_tx_o(uart_tx),
+    .card_clk_i, .card_rst_ni, .card_io_i(contact_io_o),
+    .card_io_o(card_io), .card_io_en_o(card_io_en),
     .entropy_rng_enable_o(entropy_rng_enable),
     .entropy_rng_valid_i(entropy_rng_enable), .entropy_rng_bits_i(entropy_rng_bits)
   );

@@ -52,6 +52,9 @@ module cccd_bus (
       select_device = SelectWidth'(EdnDevice);
     end else if (request.a_address >= OtbnBase && request.a_address < OtbnBase + OtbnSize) begin
       select_device = SelectWidth'(OtbnDevice);
+    end else if (request.a_address >= Iso7816Base &&
+                 request.a_address < Iso7816Base + Iso7816Size) begin
+      select_device = SelectWidth'(Iso7816Device);
     end else begin
       select_device = SelectWidth'(NumDevices);
     end
