@@ -1,3 +1,7 @@
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE "Release" CACHE STRING "Build type" FORCE)
+endif()
+
 include("${CMAKE_CURRENT_LIST_DIR}/opentitan.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/../hw/memory_map.cmake")
 include(ExternalProject)

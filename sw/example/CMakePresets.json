@@ -4,15 +4,17 @@
     {
       "name": "ninja",
       "generator": "Ninja",
-      "binaryDir": "${sourceDir}/build"
+      "binaryDir": "${sourceDir}/build",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
     },
     {
       "name": "ninja-secure-boot",
       "inherits": "ninja",
       "binaryDir": "${sourceDir}/build/secure-boot",
       "cacheVariables": {
-        "CCCD_SECURE_BOOT": true,
-        "CMAKE_BUILD_TYPE": "Release"
+        "CCCD_SECURE_BOOT": true
       }
     }
   ],
