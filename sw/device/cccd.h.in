@@ -24,6 +24,8 @@
 #define CCCD_EDN_SIZE @CCCD_EDN_SIZE@u
 #define CCCD_OTBN_BASE ((uintptr_t)@CCCD_OTBN_BASE@u)
 #define CCCD_ISO7816_BASE ((uintptr_t)@CCCD_ISO7816_BASE@u)
+#define CCCD_MONT_BASE ((uintptr_t)@CCCD_MONT_BASE@u)
+#define CCCD_MONT_SIZE @CCCD_MONT_SIZE@u
 #define CCCD_CLOCK_HZ @CCCD_CLOCK_HZ@u
 #define CCCD_UART_BAUD @CCCD_UART_BAUD@u
 

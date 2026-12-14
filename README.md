@@ -48,6 +48,7 @@ build/vp/cccd-vp --flash build/sw/uart_echo.bin
 | Flash dữ liệu | `0x20000000` | 64 KiB, hai bank 32 KiB |
 | Thanh ghi `flash_ctrl` | `0x40008000` | 512 byte |
 | Thanh ghi ISO 7816 contact | `0x40009000` | 4 KiB |
+| Thanh ghi Montgomery (`modexp`) | `0x4000A000` | 4 KiB |
 
 Khi bắt đầu mô phỏng, vùng Boot ROM chứa mã đã nhúng trong VP. VP nạp image flash từ file trước khi nhả reset. Ibex bắt đầu tại `0x00040080`. Với cấu hình build thường, Boot ROM ghi `INIT`, chờ `STATUS.INITIALIZED`, bật quyền đọc mặc định, ghi `EXEC` và chuyển đến `0x20000080`. Startup của firmware cài vector ngắt, chép `.data` từ flash vào SRAM, xóa `.bss` rồi gọi `main`.
 
@@ -401,6 +402,31 @@ Mở cổng `/dev/pts/N` mà VP báo bằng
 để đổi một bit trong digest và kiểm tra chữ ký bị từ chối. Ibex nạp chương trình
 và dữ liệu vào OTBN, rồi đọc kết quả để so sánh giá trị R.
 
+## Ví dụ Montgomery (`modexp` + CIOS `Mul256` / ECDSA-P256)
+
+Khối ngoại vi tại `0x4000A000` (`hw/rtl/cccd_mont.sv`, giữ song song với OTBN)
+tích hợp hai động cơ số học Montgomery dùng chung một cổng TL-UL:
+
+- **`0x000–0x1FF` (`secworks/modexp`)**: tính lũy thừa modulo $M^e \bmod N$ cho
+  toán hạng độ dài thay đổi (RSA / ModExp) qua `HAL_MONT_ModExp()`.
+- **`0x200–0x29F` (`hw/rtl/cccd_mont_mul256.sv`)**: bộ nhân Montgomery 256-bit
+  word-serial 32-bit (CIOS, 1 bộ nhân $32 \times 32 \to 64$, thời gian hằng
+  153 chu kỳ) qua `HAL_MONT_Mul256*()`, phục vụ tầng xác minh chữ ký
+  `CCCD_ECDSA_P256_Verify()` (`sw/drivers/hal/src/cccd_ecdsa_p256.c`) có cùng
+  định dạng dữ liệu little-endian với `sw/secure_boot.c`.
+
+```sh
+cd sw/example/montgomery
+cmake --workflow --preset build
+ctest --test-dir build --output-on-failure -V
+```
+
+Hoặc chạy tương tác qua `cmake --build build --target run_vp` và theo dõi
+`build/uart0.log`. Self-test lúc khởi động kiểm tra các vector `modexp`, 3 phép
+nhân `Mul256` trên số nguyên tố $p$ và bậc $n$ của NIST P-256, cùng xác minh
+chữ ký ECDSA-P256 (cả hợp lệ lẫn lỗi 1 bit digest) trên chính vector OpenTitan
+trong `sw/example/otbn/p256_vector.h`, in `MONTGOMERY PASS` khi tất cả khớp.
+
 ## Driver HAL
 
 Driver dùng handle có trường `Instance` chứa địa chỉ IP và các hàm `HAL_*`, cùng kiểu với UART. Các API polling trả `HAL_OK`, `HAL_ERROR` hoặc `HAL_TIMEOUT`. Header công khai nằm trong `sw/drivers/hal/include/`.
@@ -414,6 +440,7 @@ Driver dùng handle có trường `Instance` chứa địa chỉ IP và các hà
 | [CSRNG](sw/drivers/hal/include/cccd_hal_csrng.h) | Bật CSRNG, khởi tạo, reseed, sinh dữ liệu và giải phóng instance phần mềm |
 | [EDN](sw/drivers/hal/include/cccd_hal_edn.h) | Cấu hình auto-request, số block mỗi lệnh Generate và chu kỳ reseed |
 | [Flash](sw/drivers/hal/include/cccd_hal_flash.h) | Khởi tạo controller, cấu hình quyền vùng dữ liệu, xóa trang 2 KiB, ghi và đọc word 32 bit qua FIFO |
+| [Montgomery](sw/drivers/hal/include/cccd_hal_mont.h) | Lũy thừa modulo `HAL_MONT_ModExp()` (`modexp`) và nhân Montgomery 256-bit 153 chu kỳ `HAL_MONT_Mul256*()` (kèm [ECDSA-P256](sw/drivers/hal/include/cccd_ecdsa_p256.h)) |
 | [OTBN](sw/drivers/hal/include/cccd_hal_otbn.h) | Nạp IMEM, đọc/ghi DMEM và chạy chương trình OTBN qua polling |
 
 Để cấp entropy cho AES hoặc KMAC, khởi tạo lần lượt `HAL_ENTROPY_SRC_Init()`, `HAL_CSRNG_Init()` và `HAL_EDN_Init()` trước khi gọi hàm khởi tạo của AES hoặc KMAC.

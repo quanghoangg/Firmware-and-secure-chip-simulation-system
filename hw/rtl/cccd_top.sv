@@ -94,6 +94,10 @@ module cccd_top (
     .card_clk_i, .card_rst_ni, .card_io_i, .card_io_o, .card_io_en_o
   );
 
+  cccd_mont u_mont (
+    .clk_i, .rst_ni, .tl_i(device_request[MontDevice]), .tl_o(device_response[MontDevice])
+  );
+
   localparam int RomWords = RomSize / 4;
   logic rom_req, rom_valid;
   logic [$clog2(RomWords)-1:0] rom_address;

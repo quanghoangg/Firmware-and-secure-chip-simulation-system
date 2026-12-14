@@ -31,6 +31,7 @@ configure_file(device/cccd.ld.in "${generated}/firmware.ld" @ONLY)
 configure_file(device/dt_uart.h "${generated}/hw/top/dt/uart.h" COPYONLY)
 
 add_executable(${firmware_target}
+  drivers/hal/src/cccd_ecdsa_p256.c
   drivers/hal/src/cccd_hal_aes.c
   drivers/hal/src/cccd_hal_csrng.c
   drivers/hal/src/cccd_hal_edn.c
@@ -39,6 +40,7 @@ add_executable(${firmware_target}
   drivers/hal/src/cccd_hal_hmac.c
   drivers/hal/src/cccd_hal_iso7816.c
   drivers/hal/src/cccd_hal_kmac.c
+  drivers/hal/src/cccd_hal_mont.c
   drivers/hal/src/cccd_hal_otbn.c
   drivers/hal/src/cccd_hal_uart.c
   drivers/hal/src/cccd_iso7816_t0.c

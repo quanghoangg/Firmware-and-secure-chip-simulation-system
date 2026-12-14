@@ -55,6 +55,9 @@ module cccd_bus (
     end else if (request.a_address >= Iso7816Base &&
                  request.a_address < Iso7816Base + Iso7816Size) begin
       select_device = SelectWidth'(Iso7816Device);
+    end else if (request.a_address >= MontBase &&
+                 request.a_address < MontBase + MontSize) begin
+      select_device = SelectWidth'(MontDevice);
     end else begin
       select_device = SelectWidth'(NumDevices);
     end
