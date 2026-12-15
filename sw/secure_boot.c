@@ -256,7 +256,14 @@ static bool csrng_generate_words(uint32_t words[12]) {
   if (!csrng_complete()) {
     return false;
   }
-  return csrng_submit(csrng_command(kCsrngUninstantiate, 0)) && csrng_complete();
+  const bool ok = csrng_submit(csrng_command(kCsrngUninstantiate, 0)) && csrng_complete();
+  // Return CSRNG and entropy_src to disabled reset state so firmware can
+  // cleanly re-initialize them with its own configuration (e.g. EDN/AES).
+  REG32(CCCD_CSRNG_BASE, CSRNG_CTRL_REG_OFFSET) = CSRNG_CTRL_REG_RESVAL;
+  REG32(CCCD_ENTROPY_SRC_BASE, ENTROPY_SRC_MODULE_ENABLE_REG_OFFSET) =
+      ENTROPY_SRC_MODULE_ENABLE_REG_RESVAL;
+  REG32(CCCD_ENTROPY_SRC_BASE, ENTROPY_SRC_CONF_REG_OFFSET) = ENTROPY_SRC_CONF_REG_RESVAL;
+  return ok;
 }
 
 static void u256_copy(uint32_t dst[8], const uint32_t src[8]) {
