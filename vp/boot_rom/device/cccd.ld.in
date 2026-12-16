@@ -1,0 +1,41 @@
+OUTPUT_ARCH(riscv)
+ENTRY(_start)
+
+MEMORY
+{
+  IMAGE (rx) : ORIGIN = @image_base@, LENGTH = @image_size@
+  SRAM (rw) : ORIGIN = @CCCD_SRAM_BASE@, LENGTH = @CCCD_SRAM_SIZE@
+}
+
+SECTIONS
+{
+  .vectors ORIGIN(IMAGE) : {
+    KEEP(*(.vectors))
+  } > IMAGE
+
+  /* Both images place the vector table before the startup code. */
+  .text ORIGIN(IMAGE) + @CCCD_ENTRY_OFFSET@ : {
+    KEEP(*(.text.startup))
+    *(.text .text.*)
+    *(.rodata .rodata.* .srodata .srodata.*)
+  } > IMAGE
+
+  .data : ALIGN(4) {
+    __data_start = .;
+    PROVIDE(__global_pointer$ = . + @CCCD_ENTRY_OFFSET@0);
+    *(.data .data.* .sdata .sdata.*)
+    . = ALIGN(4);
+    __data_end = .;
+  } > SRAM AT> IMAGE
+  __data_load = LOADADDR(.data);
+
+  .bss (NOLOAD) : ALIGN(4) {
+    __bss_start = .;
+    *(.bss .bss.* .sbss .sbss.* COMMON)
+    . = ALIGN(4);
+    __bss_end = .;
+  } > SRAM
+
+  __stack_top = ORIGIN(SRAM) + LENGTH(SRAM);
+  ASSERT(__stack_top - __bss_end >= 1024, "Insufficient SRAM for stack")
+}

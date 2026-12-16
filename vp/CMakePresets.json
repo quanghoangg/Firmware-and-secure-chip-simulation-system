@@ -1,0 +1,60 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "ninja",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CCCD_SECURE_BOOT": false
+      }
+    },
+    {
+      "name": "ninja-secure-boot",
+      "inherits": "ninja",
+      "binaryDir": "${sourceDir}/build/secure-boot",
+      "cacheVariables": {
+        "CCCD_SECURE_BOOT": true
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "build",
+      "configurePreset": "ninja"
+    },
+    {
+      "name": "build-secure-boot",
+      "configurePreset": "ninja-secure-boot"
+    }
+  ],
+  "workflowPresets": [
+    {
+      "name": "build",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "ninja"
+        },
+        {
+          "type": "build",
+          "name": "build"
+        }
+      ]
+    },
+    {
+      "name": "build-secure-boot",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "ninja-secure-boot"
+        },
+        {
+          "type": "build",
+          "name": "build-secure-boot"
+        }
+      ]
+    }
+  ]
+}

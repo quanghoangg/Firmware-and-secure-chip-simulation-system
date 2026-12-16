@@ -1,43 +1,103 @@
 # cccd
 
-cccd là SoC RV32 với Ibex, TL-UL, Boot ROM, flash, SRAM và các IP UART, AES, HMAC/SHA-2, KMAC/SHA-3, entropy_src, CSRNG và EDN từ OpenTitan. Sau reset, Ibex chạy Boot ROM rồi thực thi firmware trực tiếp từ flash của OpenTitan. VP là chương trình mô phỏng Verilator chạy trên Linux.
+cccd là SoC RV32 với Ibex, TL-UL, Boot ROM, flash, SRAM và các IP UART, AES, HMAC/SHA-2, KMAC/SHA-3, entropy_src, CSRNG, EDN, OTBN từ OpenTitan cùng các khối ISO 7816 contact và Montgomery (`modexp` + CIOS `Mul256`). Sau reset, Ibex chạy Boot ROM (tích hợp UART Bootloader v1 và tùy chọn Secure Boot) rồi thực thi firmware trực tiếp từ flash. VP là chương trình mô phỏng Verilator chạy độc lập trên Linux.
 
 ## Build và chạy
 
-Repo chứa các nguồn OpenTitan cần để build firmware và VP trong `third_party/opentitan/`. Trên Linux, chuẩn bị CMake 3.25 trở lên, Ninja, Python 3, trình biên dịch C++17, Verilator, LLVM hỗ trợ RISC-V (`clang`, `ld.lld`) và `llvm-objcopy` hoặc GNU `objcopy` từ binutils. VP đã được kiểm tra với Verilator 5.048.
+Repo chứa các nguồn OpenTitan cần thiết trong `third_party/opentitan/`. Kiến trúc build tách hoàn toàn phần mô phỏng **VP** (`vp/`) khỏi phần **firmware** (`sw/`, `sw/example/*`):
 
-Khi các công cụ có trên `PATH`, vào example từ thư mục repo và build bằng một lệnh.
+- **Build VP (`vp/`)**: cần CMake 3.24+, Ninja, Python 3, trình biên dịch C++17, Verilator (đã kiểm tra với Verilator 5.048), LLVM hỗ trợ RISC-V (`clang`, `ld.lld`) và `llvm-objcopy` hoặc GNU `objcopy`. VP tự build và nhúng Boot ROM của riêng nó từ `vp/boot_rom/` cùng khóa công khai tĩnh `vp/boot_key.h` (không cần khóa riêng).
+- **Build firmware (`sw/example/<name>/`)**: **không phụ thuộc Verilator hay trình biên dịch C++ host** — chỉ cần CMake 3.24+, Ninja, Python 3 (stdlib, không cần `pyserial`), LLVM RISC-V (`clang`, `ld.lld`, `llvm-objcopy`/`objcopy`), và `openssl` khi bật Secure Boot.
+
+Quy trình gồm 2 bước độc lập:
+
+### Bước 1: Build và chạy VP một lần
+
+Từ thư mục `vp/`:
+
+```sh
+cd vp
+cmake --workflow --preset build
+./build/cccd-vp
+```
+
+Hoặc chạy bản VP có bật **Secure Boot**:
+
+```sh
+cd vp
+cmake --workflow --preset build-secure-boot
+./build/secure-boot/cccd-vp
+```
+
+(Có thể thay bước chạy trực tiếp bằng `cmake --build --preset build --target run_vp` hoặc `cmake --build --preset build-secure-boot --target run_vp`.)
+
+Khi khởi động, VP in đường dẫn PTY và tệp log UART:
+
+```text
+UART uart0: /dev/pts/X
+UART log: .../vp/build/uart0.log
+```
+
+Boot ROM khởi tạo `flash_ctrl` và `uart0`, gửi lời chào `CCCD_BOOT_READY\r\n` rồi chờ nạp firmware qua UART.
+
+- Tham số `--flash FW.bin` của `cccd-vp` là **tùy chọn** để nạp sẵn vùng flash mô phỏng trước khi nhả reset (`./build/cccd-vp --flash /path/to/fw.bin`). Dù có `--flash` hay không, Boot ROM luôn chạy UART bootloader sau reset cho tới khi nhận lệnh `BOOT` (hoặc được nạp qua `flash_uart.py`).
+- Theo dõi toàn bộ log UART (kể cả khi chưa mở PTY):
+
+```sh
+tail -F vp/build/uart0.log
+# Hoặc với Secure Boot:
+tail -F vp/build/secure-boot/uart0.log
+```
+
+Dừng VP bằng `Ctrl+C` ở terminal chạy mô phỏng.
+
+### Bước 2: Build example và nạp firmware qua UART
+
+Mở terminal thứ hai, vào bất kỳ example nào trong `sw/example/<name>/`, build rồi nạp qua cổng UART `/dev/pts/X` mà VP vừa in ra:
 
 ```sh
 cd sw/example/uart_echo
 cmake --workflow --preset build
+cmake -E env CCCD_UART_PORT=/dev/pts/X cmake --build --preset build --target flash
 ```
 
-Thư mục `build/` nằm trong example. Boot ROM được nhúng vào `build/vp/cccd-vp` khi build VP. Image flash nằm ở `build/sw/uart_echo.bin`. Các file ELF tương ứng dùng để tra symbol và địa chỉ.
-
-Để chạy VP, dùng target `run_vp` từ cùng thư mục example. Target này cũng build lại khi mã nguồn thay đổi.
+Với bản **Secure Boot** (dùng với `./build/secure-boot/cccd-vp`):
 
 ```sh
-cmake --build build --target run_vp
+cd sw/example/uart_echo
+cmake --workflow --preset build-secure-boot
+cmake -E env CCCD_UART_PORT=/dev/pts/X cmake --build --preset build-secure-boot --target flash
 ```
 
-VP in đường dẫn PTY khi khởi động. Mở terminal khác, thay `N` bằng số VP báo, rồi gõ ký tự để kiểm tra echo.
+**Chạy trên phần cứng thật (FPGA/board):** dùng cùng lệnh trên, chỉ thay `/dev/pts/X` bằng cổng serial thật (ví dụ `/dev/ttyUSB0`):
 
 ```sh
-screen /dev/pts/N
+cmake -E env CCCD_UART_PORT=/dev/ttyUSB0 cmake --build --preset build --target flash
+# Hoặc với Secure Boot:
+cmake -E env CCCD_UART_PORT=/dev/ttyUSB0 cmake --build --preset build-secure-boot --target flash
 ```
 
-Để theo dõi UART qua log, chạy lệnh sau từ thư mục example. Log nhận cả lời chào ngay cả khi chưa mở PTY.
+Sau khi nạp xong và Boot ROM nhảy sang firmware, mở terminal nối tiếp tới đúng cổng để tương tác với ứng dụng:
 
 ```sh
-tail -F build/uart0.log
+screen /dev/pts/X
+# Hoặc:
+python3 -m serial.tools.miniterm /dev/pts/X 115200 --raw
 ```
 
-Dừng VP bằng Ctrl+C ở terminal chạy mô phỏng. VP mặc định nạp image flash của example. Để chọn image flash khác, chạy từ thư mục example.
+Image firmware nằm ở `build/sw/<name>.bin` (hoặc `build/secure-boot/sw/<name>.signed.bin` khi bật Secure Boot), kèm tệp `.elf` để tra symbol/địa chỉ.
 
-```sh
-build/vp/cccd-vp --flash build/sw/uart_echo.bin
-```
+### Giao thức CCCD UART Bootloader v1
+
+Boot ROM (`vp/boot_rom/boot_rom.c`, `vp/boot_rom/uart_boot.c`) không phụ thuộc HAL và luôn vào chế độ chờ nạp sau mỗi lần reset:
+
+1. Khởi tạo `flash_ctrl`, bật tạm quyền đọc/ghi/xóa trên region 0 (không khóa `REGWEN` để `secure_boot_verify()` hoặc firmware vẫn cấu hình được sau đó), cấu hình `uart0` ở `115200 8N1` và phát `CCCD_BOOT_READY\r\n`.
+2. Giao tiếp theo khung nhị phân:
+   - **Request (Host → Chip):** magic `"CCCD"` (4 byte) + `cmd` (1 byte) + `reserved[3]` + `addr` (uint32 LE) + `len` (uint32 LE) + `data[0..256]` + IEEE 802.3 `CRC32` (uint32 LE phủ từ `cmd` đến hết `data`).
+   - **Response (Chip → Host, 12 byte):** magic `"RSP!"` (4 byte) + `status` (`0x00=OK`, `0x01=ERR_CRC`, `0x02=ERR_PARAM`, `0x03=ERR_FLASH`, `0x04=ERR_CMD`) + `cmd` + `reserved[2]` + `info` (uint32 LE).
+   - Các lệnh: `0x01 SYNC` (trả hình học flash `page_size << 16 | num_pages`), `0x02 ERASE_PAGE`, `0x03 WRITE_CHUNK` (4–256 byte, căn 4 byte), `0x04 BOOT`.
+3. Công cụ host `sw/flash_uart.py` (chỉ dùng Python 3 stdlib, không cần `pyserial`) tự động bỏ qua các trang 2 KiB và các chunk 256 byte chứa toàn `0xFF` (giúp nạp nhanh cả file `.signed.bin` có manifest ở trang cuối), tự thử lại khi gặp `ERR_CRC`/timeout, rồi gửi `BOOT`.
+4. Khi nhận `BOOT`, Boot ROM tắt quyền ghi/xóa region 0, gửi `RSP! OK`, chờ `UART_STATUS.TXIDLE`, dọn sạch UART, chạy `secure_boot_verify()` (nếu `CCCD_SECURE_BOOT=ON`), bật `FLASH_CTRL_EXEC`, thực thi `fence.i` và nhảy tới `0x20000080`.
 
 ## Bản đồ bộ nhớ khi boot
 
@@ -48,61 +108,86 @@ build/vp/cccd-vp --flash build/sw/uart_echo.bin
 | Flash dữ liệu | `0x20000000` | 64 KiB, hai bank 32 KiB |
 | Thanh ghi `flash_ctrl` | `0x40008000` | 512 byte |
 | Thanh ghi ISO 7816 contact | `0x40009000` | 4 KiB |
-| Thanh ghi Montgomery (`modexp`) | `0x4000A000` | 4 KiB |
+| Thanh ghi Montgomery (`modexp` + `Mul256`) | `0x4000A000` | 4 KiB |
+| Thanh ghi OTBN | `0x40010000` | 64 KiB |
 
-Khi bắt đầu mô phỏng, vùng Boot ROM chứa mã đã nhúng trong VP. VP nạp image flash từ file trước khi nhả reset. Ibex bắt đầu tại `0x00040080`. Với cấu hình build thường, Boot ROM ghi `INIT`, chờ `STATUS.INITIALIZED`, bật quyền đọc mặc định, ghi `EXEC` và chuyển đến `0x20000080`. Startup của firmware cài vector ngắt, chép `.data` từ flash vào SRAM, xóa `.bss` rồi gọi `main`.
+Khi bắt đầu mô phỏng, vùng Boot ROM chứa mã đã build từ `vp/boot_rom/` và nhúng sẵn vào `cccd-vp`. Vùng flash khởi đầu trống (`0xff`) trừ khi truyền `--flash`. Ibex bắt đầu tại `0x00040080`, chạy `flash_ctrl` init, mở UART Bootloader v1 chờ nạp image và lệnh `BOOT`, xác minh chữ ký (nếu bật Secure Boot), rồi bật `EXEC`, chạy `fence.i` và nhảy sang `0x20000080`. Startup của firmware cài vector ngắt, chép `.data` từ flash vào SRAM, xóa `.bss` rồi gọi `main`.
 
-Trong VP, `prim_flash` mô phỏng bộ nhớ vật lý. Mỗi lần chạy mới, các byte còn lại của vùng dữ liệu có giá trị `0xff`. Thao tác đọc, ghi chương trình và xóa của CPU đi qua controller. Scrambling bị tắt và đầu nối OTP dùng đáp ứng mô phỏng.
+Trong VP, `prim_flash` mô phỏng bộ nhớ vật lý. Thao tác đọc, ghi chương trình và xóa của CPU đi qua controller. Scrambling bị tắt và đầu nối OTP dùng đáp ứng mô phỏng.
 
 ## Terminal UART
 
-Từ thư mục gốc của repo, build và chạy example `uart_terminal`:
+Chạy VP ở terminal thứ nhất (`cd vp && ./build/cccd-vp`). Ở terminal thứ hai, build và nạp `uart_terminal`:
 
 ```sh
 cd sw/example/uart_terminal
 cmake --workflow --preset build
-cmake --build build --target run_vp
+cmake -E env CCCD_UART_PORT=/dev/pts/X cmake --build --preset build --target flash
 ```
 
-Mở terminal thứ hai, thay `N` bằng số PTY VP in ra và kết nối bằng pySerial:
+Kết nối vào đúng cổng `/dev/pts/X` (hoặc `/dev/ttyUSB0` trên phần cứng thật) bằng `miniterm`:
 
 ```sh
-python3 -m serial.tools.miniterm /dev/pts/N 115200 --raw
+python3 -m serial.tools.miniterm /dev/pts/X 115200 --raw
 ```
 
-Tại dấu nhắc `cccd>`, gõ `help`, `echo Xin chao`, `clear` hoặc `info` rồi nhấn Enter. Dùng Backspace để sửa dòng và `Ctrl+]` để thoát `miniterm`. Firmware và log UART nằm trong `sw/example/uart_terminal/build/`.
+Tại dấu nhắc `cccd>`, gõ `help`, `echo Xin chao`, `clear` hoặc `info` rồi nhấn Enter. Dùng Backspace để sửa dòng và `Ctrl+]` để thoát `miniterm`. Firmware nằm trong `sw/example/uart_terminal/build/sw/`, còn log UART của VP nằm trong `vp/build/uart0.log`.
 
 ## Kiểm tra
 
-Từ thư mục example, chạy:
+Do `vp/` và `sw/example/*` đã tách độc lập, việc kiểm tra gồm các bước sau:
+
+1. **Build kiểm tra VP và Boot ROM** (cả cấu hình thường và Secure Boot):
 
 ```sh
-ctest --test-dir build --output-on-failure
+cd vp
+cmake --workflow --preset build
+cmake --workflow --preset build-secure-boot
 ```
 
-Bài kiểm tra chờ lời chào trong log, mở PTY, gửi dữ liệu nhị phân và kiểm tra byte trả về ở cả PTY lẫn log.
+2. **Build kiểm tra các example** (cả `build` và `build-secure-boot`, không cần Verilator):
+
+```sh
+cd sw/example/uart_echo
+cmake --workflow --preset build
+cmake --workflow --preset build-secure-boot
+```
+
+3. **Kiểm tra nạp UART và chạy trên VP / phần cứng thật**:
+   - Chạy VP (`vp/build/cccd-vp` hoặc `vp/build/secure-boot/cccd-vp`) và nạp bằng `cmake -E env CCCD_UART_PORT=/dev/pts/X cmake --build --preset build --target flash` (hoặc `build-secure-boot`).
+   - Quan sát đầu ra trong `vp/build/uart0.log` (hoặc `vp/build/secure-boot/uart0.log`) và tương tác qua `miniterm` / `screen`.
+   - Với Secure Boot, kiểm tra chuỗi `SECURE_BOOT_OK` trước banner ứng dụng và thử nạp image bị sửa đổi để xác nhận `SECURE_BOOT_FAIL` (xem mục **Secure boot** bên dưới).
 
 ## Terminal AES-128 trên VP
 
 Example `aes` mã hóa AES-128 ECB bằng khối AES OpenTitan. Firmware gọi HAL khởi tạo `entropy_src → CSRNG → EDN`, gọi `HAL_AES_Init()` với khóa minh họa `000102030405060708090a0b0c0d0e0f`, rồi gọi `HAL_AES_ProcessBlock()` cho từng block. Driver nạp dữ liệu qua MMIO và đọc ciphertext từ `DATA_OUT_0..3`.
 
-Khi build example này, VP theo dõi datapath của AES và ghi bảng state sau `AddRoundKey` vào cùng terminal và log UART. Vòng 0 là phép XOR với khóa ban đầu. Vòng 10 lấy state từ đầu ra cuối của cipher core. Bảng dùng tín hiệu RTL chỉ có trong mô phỏng của example.
+Để VP theo dõi datapath AES trong RTL và in bảng state sau `AddRoundKey` (vòng 0 là phép XOR khóa ban đầu, vòng 10 là đầu ra cuối của cipher core) vào cùng terminal và log UART, bật tùy chọn `-DCCCD_AES_ROUND_TRACE=ON` khi build `vp/`:
+
+```sh
+cd vp
+cmake --preset ninja -DCCCD_AES_ROUND_TRACE=ON
+cmake --build --preset build
+./build/cccd-vp
+```
+
+Ở terminal thứ hai, build và nạp example `aes`:
 
 ```sh
 cd sw/example/aes
 cmake --workflow --preset build
-cmake --build build --target run_vp
+cmake -E env CCCD_UART_PORT=/dev/pts/X cmake --build --preset build --target flash
 ```
 
-Firmware nằm trong `build/sw/`. Mở terminal thứ hai, thay `N` bằng số PTY VP in ra, rồi kết nối qua UART.
+Kết nối tới đúng cổng PTY vừa nạp:
 
 ```sh
-python3 -m serial.tools.miniterm /dev/pts/N 115200 --raw
+python3 -m serial.tools.miniterm /dev/pts/X 115200 --raw
 ```
 
-Tại dấu nhắc `aes>`, nhập văn bản hoặc dùng `hex:` theo sau là các cặp chữ số hex, rồi nhấn Enter. Giới hạn là 256 byte dữ liệu mỗi dòng. Firmware chia dữ liệu thành các block 16 byte và thêm byte `00` nếu block cuối còn thiếu. Với đầu vào 35 byte, VP sẽ in ba bảng, bắt đầu bằng `Block 1/3`, rồi in một dòng `Ciphertext` chứa kết quả ghép theo thứ tự block.
+Tại dấu nhắc `aes>`, nhập văn bản hoặc dùng `hex:` theo sau là các cặp chữ số hex, rồi nhấn Enter. Giới hạn là 256 byte dữ liệu mỗi dòng. Firmware chia dữ liệu thành các block 16 byte và thêm byte `00` nếu block cuối còn thiếu. Với đầu vào 35 byte (khi VP bật `CCCD_AES_ROUND_TRACE=ON`), VP in ba bảng, bắt đầu bằng `Block 1/3`, rồi in một dòng `Ciphertext` chứa kết quả ghép theo thứ tự block.
 
-Thử `hex:00112233445566778899aabbccddeeff` để kiểm tra một block. Ciphertext của vector này là `69c4e0d86a7b0430d8cdb78070b4c55a`. Dùng `tail -F build/uart0.log` trong thư mục example để theo dõi cùng kết quả.
+Thử `hex:00112233445566778899aabbccddeeff` để kiểm tra một block. Ciphertext của vector này là `69c4e0d86a7b0430d8cdb78070b4c55a`. Dùng `tail -F vp/build/uart0.log` để theo dõi cùng kết quả.
 
 ## Khối AES phần cứng
 
@@ -182,18 +267,18 @@ VP tạo các mẫu giả ngẫu nhiên 4 bit tại đầu vào RNG của `entro
 
 Example `sha256` nhận một dòng văn bản qua UART rồi gọi `HAL_HMAC_Hash()` ở chế độ SHA-256. Driver dùng `hw/top/hmac_regs.h` để điều khiển khối HMAC của OpenTitan tại `0x40002000`.
 
-Từ thư mục gốc của repo, build và chạy VP:
+Chạy VP ở terminal thứ nhất (`cd vp && ./build/cccd-vp`). Ở terminal thứ hai, build và nạp `sha256`:
 
 ```sh
 cd sw/example/sha256
 cmake --workflow --preset build
-cmake --build build --target run_vp
+cmake -E env CCCD_UART_PORT=/dev/pts/X cmake --build --preset build --target flash
 ```
 
-Mở terminal thứ hai và kết nối đến đúng PTY VP vừa in ra:
+Kết nối tới đúng PTY VP vừa in ra (hoặc `/dev/ttyUSB0` trên phần cứng thật):
 
 ```sh
-python3 -m serial.tools.miniterm /dev/pts/N 115200 --raw
+python3 -m serial.tools.miniterm /dev/pts/X 115200 --raw
 ```
 
 Nhập chuỗi tại dấu nhắc `sha256>` rồi nhấn Enter. Nhấn Backspace để sửa văn bản, hoặc Enter trên dòng rỗng để băm chuỗi rỗng. Mỗi dòng tối đa 1024 byte, gồm cả byte UTF-8. Firmware giữ nguyên dấu cách và bỏ ký tự kết thúc dòng khỏi dữ liệu băm. Dòng vượt giới hạn sẽ được báo lỗi để nhập lại.
@@ -204,27 +289,27 @@ SHA-256 = ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
 sha256>
 ```
 
-Đối chiếu kết quả trên máy tính bằng `python3 -c 'import hashlib; print(hashlib.sha256(input().encode("utf-8")).hexdigest())'` rồi nhập cùng chuỗi. Thoát `miniterm` bằng `Ctrl+]`. Log đầy đủ nằm tại `build/uart0.log`.
-
-Chạy `ctest --test-dir build --output-on-failure` từ thư mục example để kiểm tra chuỗi rỗng, UTF-8, nhiều lần băm, các độ dài quanh biên khối SHA-256 và giới hạn dòng nhập.
+Đối chiếu kết quả trên máy tính bằng `python3 -c 'import hashlib; print(hashlib.sha256(input().encode("utf-8")).hexdigest())'` rồi nhập cùng chuỗi. Thoát `miniterm` bằng `Ctrl+]`. Log đầy đủ nằm tại `vp/build/uart0.log`.
 
 ## Ví dụ KMAC128
 
 Example `kmac` tính tag KMAC128 dài 32 byte bằng khối KMAC OpenTitan. Firmware dùng các driver HAL để khởi tạo `entropy_src → CSRNG → EDN → KMAC`, rồi chạy vector số 1 trong bộ ví dụ của NIST. Sau khi in `NIST KMAC128 self-test PASS`, firmware nhận từng dòng văn bản qua UART và in tag dạng hex. [Vector kiểm thử KMAC của NIST](https://csrc.nist.gov/CSRC/media/Projects/Cryptographic-Standards-and-Guidelines/documents/examples/KMAC_samples.pdf)
 
+Chạy VP ở terminal thứ nhất (`cd vp && ./build/cccd-vp`). Ở terminal thứ hai, build và nạp `kmac`:
+
 ```sh
 cd sw/example/kmac
 cmake --workflow --preset build
-cmake --build build --target run_vp
+cmake -E env CCCD_UART_PORT=/dev/pts/X cmake --build --preset build --target flash
 ```
 
-Mở terminal thứ hai và thay `N` bằng số PTY VP in ra.
+Kết nối vào cổng UART:
 
 ```sh
-python3 -m serial.tools.miniterm /dev/pts/N 115200 --raw
+python3 -m serial.tools.miniterm /dev/pts/X 115200 --raw
 ```
 
-Tại `kmac>`, nhập tối đa 256 byte văn bản rồi nhấn Enter. Example dùng khóa minh họa công khai gồm các byte từ `40` đến `5f` và chuỗi tùy biến rỗng. Thử nhập `abc`, rồi `abd` để xem tag thay đổi. Mỗi tag cũng xuất hiện trong `build/uart0.log`.
+Tại `kmac>`, nhập tối đa 256 byte văn bản rồi nhấn Enter. Example dùng khóa minh họa công khai gồm các byte từ `40` đến `5f` và chuỗi tùy biến rỗng. Thử nhập `abc`, rồi `abd` để xem tag thay đổi. Mỗi tag cũng xuất hiện trong `vp/build/uart0.log`.
 
 ```text
 kmac> abc
@@ -235,67 +320,72 @@ KMAC128 = 8d86ee7dad69c94a1413222da3d1a9dcfb9757ccd5b6f4aa81086c9cc6305b0e
 
 Example `entropy_src` đọc seed trực tiếp từ phần cứng qua MMIO. Firmware đặt `RouteToSoftware = true` khi gọi `HAL_ENTROPY_SRC_Init()`. Mỗi lần đọc, `HAL_ENTROPY_SRC_ReadSeed()` đợi `INTR_STATE.ES_ENTROPY_VALID`, đọc 12 word từ cùng thanh ghi `ENTROPY_DATA` rồi xóa cờ báo dữ liệu.
 
+Chạy VP ở terminal thứ nhất (`cd vp && ./build/cccd-vp`). Ở terminal thứ hai, build và nạp `entropy_src`:
+
 ```sh
 cd sw/example/entropy_src
 cmake --workflow --preset build
-cmake --build build --target run_vp
+cmake -E env CCCD_UART_PORT=/dev/pts/X cmake --build --preset build --target flash
 ```
 
-Mở terminal thứ hai và thay `N` bằng số PTY VP in ra.
+Kết nối vào cổng UART:
 
 ```sh
-python3 -m serial.tools.miniterm /dev/pts/N 115200 --raw
+python3 -m serial.tools.miniterm /dev/pts/X 115200 --raw
 ```
 
-Firmware tự in một dòng `Seed (384 bits)` lúc khởi động. Mỗi lần nhấn Enter tại `entropy>`, firmware đọc seed kế tiếp và in 12 word 32 bit theo thứ tự đọc thanh ghi. Log nằm trong `build/uart0.log`. Trong VP, RTL `entropy_src` xử lý các mẫu giả ngẫu nhiên do nguồn mô phỏng cung cấp.
+Firmware tự in một dòng `Seed (384 bits)` lúc khởi động. Mỗi lần nhấn Enter tại `entropy>`, firmware đọc seed kế tiếp và in 12 word 32 bit theo thứ tự đọc thanh ghi. Log nằm trong `vp/build/uart0.log`. Trong VP, RTL `entropy_src` xử lý các mẫu giả ngẫu nhiên do nguồn mô phỏng cung cấp.
 
 ## Ví dụ CSRNG
 
 Example `csrng` sinh số giả ngẫu nhiên bằng CSRNG của OpenTitan. Khi khởi động, firmware cấu hình `ENTROPY_SRC` cấp seed 384 bit cho CSRNG qua phần cứng (`RouteToSoftware = false`). Firmware bật giao diện lệnh cho CPU (`EnableSoftwareApp = true`), gọi `HAL_CSRNG_Instantiate()` để khởi tạo trạng thái từ seed, rồi gọi `HAL_CSRNG_Generate()` để in block 128 bit đầu tiên.
 
-Mở terminal ở thư mục gốc của repo rồi chạy các lệnh sau.
+Chạy VP ở terminal thứ nhất (`cd vp && ./build/cccd-vp`). Ở terminal thứ hai, build và nạp `csrng`:
 
 ```sh
-source ./opentitan_env.sh
 cd sw/example/csrng
 cmake --workflow --preset build
-cmake --build build --target run_vp
+cmake -E env CCCD_UART_PORT=/dev/pts/X cmake --build --preset build --target flash
 ```
 
-Mở terminal thứ hai trên cùng máy và thay `N` bằng số PTY mà VP vừa in.
+Kết nối vào cổng UART:
 
 ```sh
-python3 -m serial.tools.miniterm /dev/pts/N 115200 --raw
+python3 -m serial.tools.miniterm /dev/pts/X 115200 --raw
 ```
 
-Nhấn **Enter** tại `csrng>` để sinh block tiếp theo từ trạng thái hiện tại. Dòng `Random (128 bits)` gồm bốn word 32 bit theo thứ tự CPU đọc thanh ghi `GENBITS`. Nhấn riêng phím **r** để gọi `HAL_CSRNG_Reseed()`. Khi thấy `Reseeded from ENTROPY_SRC.`, nhấn **Enter** để sinh block từ trạng thái vừa cập nhật. Có thể xem lại toàn bộ đầu ra ở `build/uart0.log`.
+Nhấn **Enter** tại `csrng>` để sinh block tiếp theo từ trạng thái hiện tại. Dòng `Random (128 bits)` gồm bốn word 32 bit theo thứ tự CPU đọc thanh ghi `GENBITS`. Nhấn riêng phím **r** để gọi `HAL_CSRNG_Reseed()`. Khi thấy `Reseeded from ENTROPY_SRC.`, nhấn **Enter** để sinh block từ trạng thái vừa cập nhật. Có thể xem lại toàn bộ đầu ra ở `vp/build/uart0.log`.
 
 ## Ví dụ ISO 7816 contact
 
-Example `iso7816_contact` mô phỏng CCCD ở vai trò thẻ T=0. Đầu đọc trong VP cấp
-clock 3,6864 MHz và điều khiển `RST`, rồi trao đổi từng bit trên đường `I/O` bán
-song công. IP phía thẻ phát ATR `3B 00` ngay cả khi Ibex còn chạy Boot ROM.
-Firmware dùng HAL MMIO và lớp T=0 để xử lý `SELECT AID` cho AID demo
-`F0 43 43 43 44 01` và lệnh đọc phiên bản `80 CA 00 00 01`.
+Example `iso7816_contact` mô phỏng CCCD ở vai trò thẻ T=0. Đầu đọc trong VP cấp clock 3,6864 MHz và điều khiển `RST`, rồi trao đổi từng bit trên đường `I/O` bán song công. IP phía thẻ phát ATR `3B 00` ngay cả khi Ibex còn chạy Boot ROM. Firmware dùng HAL MMIO và lớp T=0 để xử lý `SELECT AID` cho AID demo `F0 43 43 43 44 01` và lệnh đọc phiên bản `80 CA 00 00 01`.
+
+Bật đầu đọc ISO 7816 tích hợp trên VP bằng `-DCCCD_ISO7816_READER=ON`:
+
+```sh
+cd vp
+cmake --preset ninja -DCCCD_ISO7816_READER=ON
+cmake --build --preset build
+./build/cccd-vp
+```
+
+Ở terminal thứ hai, build và nạp `iso7816_contact` qua UART:
 
 ```sh
 cd sw/example/iso7816_contact
 cmake --workflow --preset build
-cmake --build --preset build --target run_vp
+cmake -E env CCCD_UART_PORT=/dev/pts/X cmake --build --preset build --target flash
 ```
 
-Đầu đọc tự chạy một phiên và in `ISO7816 PASS` trong terminal nếu các phản hồi
-đúng. Nó kiểm tra thời điểm bắt đầu ATR, parity, mã trạng thái khi chưa chọn ứng
-dụng hoặc gửi sai độ dài, rồi chọn AID và đọc phiên bản. Để chạy cùng phiên qua
-Secure Boot, dùng preset sau.
+Đầu đọc tự chạy một phiên và in `ISO7816 PASS` trong terminal VP nếu các phản hồi đúng. Nó kiểm tra thời điểm bắt đầu ATR, parity, mã trạng thái khi chưa chọn ứng dụng hoặc gửi sai độ dài, rồi chọn AID và đọc phiên bản. Để chạy cùng phiên qua Secure Boot, bật thêm `ninja-secure-boot` ở VP (`cmake --preset ninja-secure-boot -DCCCD_ISO7816_READER=ON && cmake --build --preset build-secure-boot && ./build/secure-boot/cccd-vp`) rồi build và nạp example bằng preset Secure Boot:
 
 ```sh
+cd sw/example/iso7816_contact
 cmake --workflow --preset build-secure-boot
-cmake --build --preset build-secure-boot --target run_vp
+cmake -E env CCCD_UART_PORT=/dev/pts/X cmake --build --preset build-secure-boot --target flash
 ```
 
-IP phát ATR tự động. FIFO nhận giữ header T=0 đầu tiên trong lúc ROM xác minh
-firmware. Software đọc/ghi qua ba thanh ghi 32 bit.
+IP phát ATR tự động. FIFO nhận giữ header T=0 đầu tiên trong lúc ROM nạp và xác minh firmware. Software đọc/ghi qua ba thanh ghi 32 bit.
 
 | Offset | Thanh ghi | Nội dung |
 | --- | --- | --- |
@@ -303,129 +393,131 @@ firmware. Software đọc/ghi qua ba thanh ghi 32 bit.
 | `0x04` | `RXDATA` | Đọc và lấy một byte khỏi FIFO. Bit 31 dữ liệu hợp lệ, bit 8 lỗi parity hoặc framing, bit 7–0 là byte nhận. |
 | `0x08` | `TXDATA` | Ghi byte cần phát vào bit 7–0. |
 
-Bản demo dùng direct convention, 372 chu kỳ clock đầu đọc mỗi ETU và polling.
-Khi gặp lỗi ký tự, firmware chờ đầu đọc reset phiên. Phạm vi còn lại của chuẩn
-gồm PPS, T=1, cơ chế truyền lại ký tự và lớp điện của tiếp điểm vật lý.
+Bản demo dùng direct convention, 372 chu kỳ clock đầu đọc mỗi ETU và polling. Khi gặp lỗi ký tự, firmware chờ đầu đọc reset phiên. Phạm vi còn lại của chuẩn gồm PPS, T=1, cơ chế truyền lại ký tự và lớp điện của tiếp điểm vật lý.
 
 ## Ví dụ flash_ctrl
 
-Example `flash_ctrl` chạy firmware từ bank 0 và dùng trang cuối của bank 1 tại
-`0x2000f800` để thử xóa, ghi bốn word, đọc lại và so sánh. Lệnh ghi đi qua hai
-cửa sổ ghi 64 byte. Sau đó example xóa lại trang và kiểm tra các word đã ghi
-trở về `0xffffffff`. UART in `Flash demo PASS` khi toàn bộ thao tác thành công.
+Example `flash_ctrl` chạy firmware từ bank 0 và dùng trang cuối của bank 1 tại `0x2000f800` để thử xóa, ghi bốn word, đọc lại và so sánh. Lệnh ghi đi qua hai cửa sổ ghi 64 byte. Sau đó example xóa lại trang và kiểm tra các word đã ghi trở về `0xffffffff`. UART in `Flash demo PASS` khi toàn bộ thao tác thành công.
+
+Chạy VP ở terminal thứ nhất (`cd vp && ./build/cccd-vp`, dùng bản không bật Secure Boot vì Secure Boot khóa ghi/xóa flash). Ở terminal thứ hai, build và nạp `flash_ctrl`:
 
 ```sh
 cd sw/example/flash_ctrl
 cmake --workflow --preset build
-cmake --build build --target run_vp
+cmake -E env CCCD_UART_PORT=/dev/pts/X cmake --build --preset build --target flash
 ```
 
-Mở terminal thứ hai và kết nối tới cổng PTY mà VP in ra. Thay `N` bằng số cổng.
+Kết nối tới cổng UART:
 
 ```sh
-python3 -m serial.tools.miniterm /dev/pts/N 115200 --raw
+python3 -m serial.tools.miniterm /dev/pts/X 115200 --raw
 ```
 
-Tại dấu nhắc `flash>`, nhấn Enter để chạy demo. Kết quả xuất hiện ngay trong
-terminal và có thể nhấn Enter lần nữa để chạy lại. Log UART nằm ở `build/uart0.log`.
+Tại dấu nhắc `flash>`, nhấn Enter để chạy demo. Kết quả xuất hiện ngay trong terminal và có thể nhấn Enter lần nữa để chạy lại. Log UART nằm ở `vp/build/uart0.log`.
 
 ## Secure boot
 
-Example `secure_boot` build Boot ROM và firmware UART echo đã ký. Boot ROM đọc
-flash qua MMIO, tính SHA-256 bằng khối HMAC và chạy bộ xác minh ECDSA-P256 trên
-OTBN. Khóa công khai nằm trong Boot ROM. Boot ROM khóa quyền ghi và xóa flash,
-giới hạn vùng thực thi bằng PMP, rồi mở `EXEC` khi chữ ký hợp lệ.
+Khi bật `CCCD_SECURE_BOOT=ON` ở `vp/`, Boot ROM (`vp/boot_rom/boot_rom.c` + `vp/boot_rom/uart_boot.c` + `vp/boot_rom/secure_boot.c`) chạy chu trình xác minh ECDSA-P256 ngay sau khi UART Bootloader nhận lệnh `BOOT`:
+
+1. Khóa quyền ghi/xóa toàn bộ 64 KiB flash (`lock_flash()` khóa `REGION_CFG_REGWEN_0` và `BANK_CFG_REGWEN`).
+2. Kiểm tra manifest tại `0x2000f800` (magic `"CCCD"`, phiên bản `1`, điểm vào `0x80`, kích thước căn 4 byte và không tràn sang trang manifest).
+3. Tính SHA-256 phủ firmware và 16 byte header manifest bằng khối **HMAC** OpenTitan (`CCCD_HMAC_BASE`).
+4. Khởi tạo **`entropy_src → CSRNG`** (chế độ FIPS) để sinh 12 word ngẫu nhiên phục vụ **ngẫu nhiên hóa tọa độ Jacobian** ($\lambda, \lambda^2, \lambda^3$) và **random jitter** chống phân tích kênh kề; sau khi sinh xong, Boot ROM gọi `Uninstantiate` và tắt sạch `CSRNG` cùng `entropy_src` về trạng thái reset để ứng dụng firmware có thể tự khởi tạo lại chuỗi entropy (`entropy_src → CSRNG → EDN`) bình thường.
+5. Xác minh chữ ký **ECDSA-P256** trên bộ nhân **Montgomery CIOS Mul256** (`CCCD_MONT_BASE`, offset `0x200–0x29F`, phương pháp Shamir's trick) với khóa công khai nhúng trong Boot ROM.
+6. Thiết lập PMP khóa cứng (`RX` cho vùng firmware đã xác thực, `R` cho phần flash còn lại), in `SECURE_BOOT_OK\r\n` (hoặc `SECURE_BOOT_FAIL\r\n` nếu từ chối), bật `FLASH_CTRL_EXEC`, thực thi `fence.i` và nhảy sang `0x20000080`.
+
+### Tách biệt khóa giữa VP và firmware
+
+- **`vp/boot_key.h`**: chứa tọa độ khóa công khai (`kBootPublicX`, `kBootPublicY`) nhúng trực tiếp vào Boot ROM của VP. Build `vp/` **không cần khóa riêng** (có thể trỏ sang thư mục chứa `boot_key.h` khác bằng `-DCCCD_BOOT_KEY_DIR=/path/to/dir`).
+- **`sw/boot_dev_key.pem`**: khóa riêng P-256 phát triển mặc định dùng khi ký firmware ở `sw/` với `CCCD_SECURE_BOOT=ON` (khớp với `vp/boot_key.h`). Có thể ghi đè bằng `-DCCCD_BOOT_SIGNING_KEY=/path/to/key.pem`.
+- **Xoay khóa thủ công (key rotation):** tạo khóa P-256 mới, xuất lại `vp/boot_key.h`, rồi build lại `vp/` và ký firmware bằng khóa mới:
 
 ```sh
-cd sw/example/secure_boot
-cmake --workflow --preset build
-cmake --build build --target run_vp
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:prime256v1 -out /path/to/new_key.pem
+python3 sw/sign_fw.py public-key /path/to/new_key.pem vp/boot_key.h
+cd vp && cmake --workflow --preset build-secure-boot
 ```
 
-Mã Boot ROM và khóa công khai đã nằm trong `build/vp/cccd-vp`. Khi chạy, VP nạp
-`build/sw/uart_echo.signed.bin` vào flash. UART in
-`SECURE_BOOT_OK` trước banner của app hoặc `SECURE_BOOT_FAIL` khi từ chối image.
-Có thể kiểm tra log tại `build/uart0.log` hoặc mở PTY như các example khác.
-Thay mã Boot ROM hoặc khóa công khai cần build lại VP.
-
-CMake tạo khóa thử trong `build/sw/boot-test-key.pem`. Để dùng khóa P-256 đã có,
-configure với `-DCCCD_BOOT_SIGNING_KEY=/path/to/key.pem`. Giữ khóa riêng ở môi
-trường build và ký. Boot ROM chỉ nhúng tọa độ khóa công khai. Nếu đã có
-firmware và khóa tương ứng với Boot ROM, có thể ký từ thư mục gốc repo rồi dùng
-`cccd-vp --flash` để thử image đó với cùng bản VP đã build.
+Khi build firmware với khóa mới:
 
 ```sh
-python3 sw/sign_fw.py sign /path/to/key.pem firmware.bin firmware.signed.bin
+cd sw/example/uart_echo
+cmake --preset ninja-secure-boot -DCCCD_BOOT_SIGNING_KEY=/path/to/new_key.pem
+cmake --build --preset build-secure-boot
+cmake -E env CCCD_UART_PORT=/dev/pts/X cmake --build --preset build-secure-boot --target flash
 ```
 
-Manifest bắt đầu tại `0x2000f800`, gồm magic, phiên bản định dạng, độ dài
-firmware, offset điểm vào, và chữ ký P-256 dạng `r || s` little-endian.
-Chữ ký bao phủ firmware đã căn 4 byte và 16 byte metadata. Điểm vào vẫn là
-`0x20000080`. Giới hạn firmware là 62 KiB, dành trang cuối 2 KiB cho manifest.
+### Build, nạp và kiểm thử Secure Boot
 
-Chạy `ctest --test-dir build --output-on-failure` từ thư mục example
-`secure_boot` để kiểm tra image hợp lệ, image chưa ký, sai khóa và dữ liệu hoặc
-chữ ký bị thay đổi.
-
-Để bật secure boot cho một example khác, chẳng hạn `uart_echo`, chạy từ thư
-mục example đó.
+Terminal 1 — build và chạy VP với Boot ROM Secure Boot:
 
 ```sh
+cd vp
 cmake --workflow --preset build-secure-boot
-cmake --build --preset build-secure-boot --target run_vp
+./build/secure-boot/cccd-vp
 ```
 
-Preset này đặt `CCCD_SECURE_BOOT=ON`, dùng cấu hình `Release` và lưu image
-cùng cấu hình CMake ở `build/secure-boot`. Log UART là
-`build/secure-boot/uart0.log`. Nếu cần khóa ký riêng, chạy
-`cmake --preset ninja-secure-boot -DCCCD_BOOT_SIGNING_KEY=/path/to/key.pem`
-trước khi build. Profile secure boot khóa ghi/xóa flash và khởi tạo chuỗi entropy
-cho OTBN, nên ứng dụng cần dùng flash ở chế độ chỉ đọc và tái sử dụng chuỗi
-entropy đã khởi tạo. Bản triển khai này dùng OTP và entropy mô phỏng của VP.
-Chống rollback cần một bộ đếm hoặc phiên bản tối thiểu được bảo vệ trên thiết bị.
+Terminal 2 — build và nạp firmware đã ký (áp dụng cho mọi example bằng `build-secure-boot`, ví dụ `uart_echo`; hoặc dùng `sw/example/secure_boot` vốn bật sẵn `CCCD_SECURE_BOOT=ON`):
+
+```sh
+cd sw/example/uart_echo
+cmake --workflow --preset build-secure-boot
+cmake -E env CCCD_UART_PORT=/dev/pts/X cmake --build --preset build-secure-boot --target flash
+```
+
+Trên phần cứng thật, thay `/dev/pts/X` bằng `/dev/ttyUSB0`. Kiểm tra `vp/build/secure-boot/uart0.log` (hoặc trên `miniterm`): dòng `SECURE_BOOT_OK` xuất hiện ngay trước banner của ứng dụng.
+
+Để thử **từ chối image bị sửa đổi** (`SECURE_BOOT_FAIL`), khởi động lại `./build/secure-boot/cccd-vp`, sửa 1 byte trong file `.signed.bin` rồi nạp trực tiếp bằng `sw/flash_uart.py`:
+
+```sh
+python3 -c '
+data = bytearray(open("sw/example/uart_echo/build/secure-boot/sw/uart_echo.signed.bin", "rb").read())
+data[0x80] ^= 0x01
+open("/tmp/tampered.signed.bin", "wb").write(data)
+'
+python3 sw/flash_uart.py --image /tmp/tampered.signed.bin --port /dev/pts/X
+```
+
+Boot ROM sẽ từ chối nhảy vào ứng dụng và ghi `SECURE_BOOT_FAIL` ra UART (`vp/build/secure-boot/uart0.log`).
+
+Nếu muốn ký thủ công một file `.bin` bằng `sign_fw.py`:
+
+```sh
+python3 sw/sign_fw.py sign sw/boot_dev_key.pem firmware.bin firmware.signed.bin
+```
+
+Manifest bắt đầu tại `0x2000f800`, gồm magic, phiên bản định dạng, độ dài firmware, offset điểm vào, và chữ ký P-256 dạng `r || s` little-endian. Chữ ký bao phủ firmware đã căn 4 byte và 16 byte metadata. Điểm vào là `0x20000080`. Giới hạn firmware là 62 KiB, dành trang cuối 2 KiB cho manifest. Ở chế độ Secure Boot, flash bị khóa ở chế độ chỉ đọc; chống rollback trên sản phẩm thực cần thêm bộ đếm hoặc phiên bản tối thiểu được bảo vệ trên phần cứng.
 
 ## Ví dụ OTBN
 
-OTBN được ánh xạ tại `0x40010000` trên TL-UL. SoC nối hai cổng entropy RND và URND
-vào EDN, và nối cổng ứng dụng OTBN vào KMAC. VP dùng đáp ứng OTP mô phỏng với
-giá trị scrambling cố định.
+OTBN được ánh xạ tại `0x40010000` trên TL-UL. SoC nối hai cổng entropy RND và URND vào EDN, và nối cổng ứng dụng OTBN vào KMAC. VP dùng đáp ứng OTP mô phỏng với giá trị scrambling cố định.
+
+Chạy VP ở terminal thứ nhất (`cd vp && ./build/cccd-vp`). Ở terminal thứ hai, build và nạp `otbn`:
 
 ```sh
 cd sw/example/otbn
 cmake --workflow --preset build
-cmake --build build --target run_vp
+cmake -E env CCCD_UART_PORT=/dev/pts/X cmake --build --preset build --target flash
 ```
 
-Mở cổng `/dev/pts/N` mà VP báo bằng
-`python3 -m serial.tools.miniterm /dev/pts/N 115200 --raw`. Tại dấu nhắc
-`otbn>`, nhấn Enter để xác minh vector ECDSA-P256 của OpenTitan. Nhấn `n`
-để đổi một bit trong digest và kiểm tra chữ ký bị từ chối. Ibex nạp chương trình
-và dữ liệu vào OTBN, rồi đọc kết quả để so sánh giá trị R.
+Mở cổng `/dev/pts/X` (hoặc `/dev/ttyUSB0`) bằng `python3 -m serial.tools.miniterm /dev/pts/X 115200 --raw`. Tại dấu nhắc `otbn>`, nhấn Enter để xác minh vector ECDSA-P256 của OpenTitan. Nhấn `n` để đổi một bit trong digest và kiểm tra chữ ký bị từ chối. Ibex nạp chương trình và dữ liệu vào OTBN, rồi đọc kết quả để so sánh giá trị R.
 
 ## Ví dụ Montgomery (`modexp` + CIOS `Mul256` / ECDSA-P256)
 
-Khối ngoại vi tại `0x4000A000` (`hw/rtl/cccd_mont.sv`, giữ song song với OTBN)
-tích hợp hai động cơ số học Montgomery dùng chung một cổng TL-UL:
+Khối ngoại vi tại `0x4000A000` (`hw/rtl/cccd_mont.sv`, giữ song song với OTBN) tích hợp hai động cơ số học Montgomery dùng chung một cổng TL-UL:
 
-- **`0x000–0x1FF` (`secworks/modexp`)**: tính lũy thừa modulo $M^e \bmod N$ cho
-  toán hạng độ dài thay đổi (RSA / ModExp) qua `HAL_MONT_ModExp()`.
-- **`0x200–0x29F` (`hw/rtl/cccd_mont_mul256.sv`)**: bộ nhân Montgomery 256-bit
-  word-serial 32-bit (CIOS, 1 bộ nhân $32 \times 32 \to 64$, thời gian hằng
-  153 chu kỳ) qua `HAL_MONT_Mul256*()`, phục vụ tầng xác minh chữ ký
-  `CCCD_ECDSA_P256_Verify()` (`sw/drivers/hal/src/cccd_ecdsa_p256.c`) có cùng
-  định dạng dữ liệu little-endian với `sw/secure_boot.c`.
+- **`0x000–0x1FF` (`secworks/modexp`)**: tính lũy thừa modulo $M^e \bmod N$ cho toán hạng độ dài thay đổi (RSA / ModExp) qua `HAL_MONT_ModExp()`.
+- **`0x200–0x29F` (`hw/rtl/cccd_mont_mul256.sv`)**: bộ nhân Montgomery 256-bit word-serial 32-bit (CIOS, 1 bộ nhân $32 \times 32 \to 64$, thời gian hằng 153 chu kỳ) qua `HAL_MONT_Mul256*()`, phục vụ tầng xác minh chữ ký `CCCD_ECDSA_P256_Verify()` (`sw/drivers/hal/src/cccd_ecdsa_p256.c`) có cùng định dạng dữ liệu little-endian với `vp/boot_rom/secure_boot.c`.
+
+Chạy VP ở terminal thứ nhất (`cd vp && ./build/cccd-vp`). Ở terminal thứ hai, build và nạp `montgomery`:
 
 ```sh
 cd sw/example/montgomery
 cmake --workflow --preset build
-ctest --test-dir build --output-on-failure -V
+cmake -E env CCCD_UART_PORT=/dev/pts/X cmake --build --preset build --target flash
 ```
 
-Hoặc chạy tương tác qua `cmake --build build --target run_vp` và theo dõi
-`build/uart0.log`. Self-test lúc khởi động kiểm tra các vector `modexp`, 3 phép
-nhân `Mul256` trên số nguyên tố $p$ và bậc $n$ của NIST P-256, cùng xác minh
-chữ ký ECDSA-P256 (cả hợp lệ lẫn lỗi 1 bit digest) trên chính vector OpenTitan
-trong `sw/example/otbn/p256_vector.h`, in `MONTGOMERY PASS` khi tất cả khớp.
+Theo dõi kết quả qua `miniterm /dev/pts/X 115200 --raw` hoặc `tail -F vp/build/uart0.log`. Self-test lúc khởi động kiểm tra các vector `modexp`, 3 phép nhân `Mul256` trên số nguyên tố $p$ và bậc $n$ của NIST P-256, cùng xác minh chữ ký ECDSA-P256 (cả hợp lệ lẫn lỗi 1 bit digest) trên chính vector OpenTitan trong `sw/example/otbn/p256_vector.h`, in `MONTGOMERY PASS` khi tất cả khớp.
 
 ## Driver HAL
 
@@ -447,25 +539,37 @@ Driver dùng handle có trường `Instance` chứa địa chỉ IP và các hà
 
 ## Mã nguồn và môi trường
 
-- `hw/` ghép các IP OpenTitan và định nghĩa bản đồ địa chỉ dùng chung.
-- `sw/device/` chứa startup, linker script và cấu hình chip. `sw/drivers/hal/` chứa các driver HAL dùng chung, gồm UART HAL trên `dif_uart`. `sw/example/` chứa các firmware mẫu.
-- `vp/` chạy clock/reset, nạp Boot ROM và flash, đồng thời dùng mô hình nối tiếp `uartdpi.sv` của OpenTitan với PTY Linux và tệp log. Khi hàng đợi PTY đầy, log vẫn nhận toàn bộ đầu ra UART.
+- `hw/` ghép các IP OpenTitan, khối ISO 7816, khối Montgomery và định nghĩa bản đồ địa chỉ dùng chung (`hw/memory_map.cmake`).
+- `sw/` chỉ chứa phần mềm ứng dụng và công cụ host: công cụ nạp UART (`sw/flash_uart.py`), công cụ ký (`sw/sign_fw.py`), khóa dev mặc định (`sw/boot_dev_key.pem`), startup/linker (`sw/device/`), driver HAL (`sw/drivers/hal/`) và các firmware mẫu (`sw/example/`).
+- `vp/` là dự án CMake hoàn toàn độc lập với `sw/` (`vp/CMakeLists.txt`, `vp/CMakePresets.json`): chứa toàn bộ mã nguồn Boot ROM bên trong `vp/boot_rom/` (`boot_rom.c`, `uart_boot.{h,c}`, `secure_boot.{h,c}`, `device/`, `bin_to_vmem.py`), khóa công khai tĩnh `vp/boot_key.h`, trình mô phỏng `cccd-vp`, và nối `uartdpi.sv` với PTY Linux + tệp log (`vp/build/uart0.log`). Khi hàng đợi PTY đầy, log vẫn nhận toàn bộ đầu ra UART.
 - `third_party/opentitan/` chứa RTL, UART DPI, UART DIF và định nghĩa thanh ghi đã sinh. Xem phiên bản nguồn và giấy phép trong [README của phần OpenTitan](third_party/opentitan/README.md).
-- `cmake/` cấu hình VP và LLVM cho firmware RV32. `sw/bin_to_vmem.py` chuyển Boot ROM nhị phân thành VMEM.
+- `cmake/` chứa `riscv-toolchain.cmake` (LLVM cho RV32), `cccd-example.cmake` (build firmware và target `flash` không phụ thuộc VP) và `opentitan.cmake` (dành cho `vp/`).
 
-Khi công cụ nằm ở thư mục riêng, thêm các thư mục `bin/` vào `PATH` trước khi chạy workflow. Bạn cũng có thể lưu đường dẫn công cụ vào cấu hình CMake của example.
+Khi công cụ nằm ở thư mục riêng, thêm các thư mục `bin/` vào `PATH` trước khi chạy workflow, hoặc truyền đường dẫn vào CMake:
+
+- Với **firmware (`sw/example/<name>/`)** (chỉ cần toolchain RISC-V):
 
 ```sh
+cmake --preset ninja -DRISCV_TOOLCHAIN_ROOT=/path/to/llvm
+cmake --build --preset build
+```
+
+- Với **VP (`vp/`)** (cần cả Verilator và toolchain RISC-V cho Boot ROM):
+
+```sh
+cd vp
 cmake --preset ninja \
   -Dverilator_DIR=/path/to/verilator/share/verilator \
   -DRISCV_TOOLCHAIN_ROOT=/path/to/llvm
+cmake --build --preset build
 ```
 
-Nếu dùng `source opentitan_env.sh` trước khi build, CMake ưu tiên bản cài tại `VERILATOR_ROOT` và cập nhật đường dẫn Verilator đã lưu trong cache. Giá trị này có thể trỏ tới thư mục cài đặt hoặc thư mục `share/verilator`.
+Nếu dùng `source opentitan_env.sh` trước khi build `vp/`, CMake ưu tiên bản cài tại `VERILATOR_ROOT` và cập nhật đường dẫn Verilator đã lưu trong cache. Giá trị này có thể trỏ tới thư mục cài đặt hoặc thư mục `share/verilator`.
 
-Khi chọn Verilator qua `PATH` mà chưa đặt `VERILATOR_ROOT`, có thể cập nhật cache bằng:
+Khi chọn Verilator qua `PATH` mà chưa đặt `VERILATOR_ROOT`, có thể cập nhật cache trong `vp/` bằng:
 
 ```sh
+cd vp
 vp_verilator_root=$(verilator --getenv VERILATOR_ROOT)
 cmake --preset ninja \
   -Dverilator_DIR="$vp_verilator_root" \

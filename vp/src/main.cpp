@@ -18,7 +18,7 @@ volatile std::sig_atomic_t stop_requested = 0;
 void Stop(int) { stop_requested = 1; }
 
 struct Options {
-  std::string flash = CCCD_DEFAULT_FLASH;
+  std::string flash;
   std::string uart_log = CCCD_DEFAULT_LOG;
   std::uint64_t cycles = 0;
 };
@@ -82,18 +82,20 @@ int main(int argc, char **argv) {
   top.rst_ni = 0;
   top.eval();
 
-  const svScope scope = svGetScopeFromName("TOP.vp_top");
-  if (scope == nullptr) {
-    std::cerr << "Cannot locate the flash loader in vp_top\n";
-    top.final();
-    return 1;
-  }
-  svSetScope(scope);
+  if (!options.flash.empty()) {
+    const svScope scope = svGetScopeFromName("TOP.vp_top");
+    if (scope == nullptr) {
+      std::cerr << "Cannot locate the flash loader in vp_top\n";
+      top.final();
+      return 1;
+    }
+    svSetScope(scope);
 
-  if (!cccd_load_flash(options.flash.c_str())) {
-    std::cerr << "Cannot load flash image (unreadable, empty or oversized): " << options.flash << '\n';
-    top.final();
-    return 2;
+    if (!cccd_load_flash(options.flash.c_str())) {
+      std::cerr << "Cannot load flash image (unreadable, empty or oversized): " << options.flash << '\n';
+      top.final();
+      return 2;
+    }
   }
 
   constexpr std::uint64_t reset_cycles = 8;

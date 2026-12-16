@@ -8,7 +8,7 @@
 
 // Verifies an ECDSA-P256 signature using the 256-bit Montgomery multiplier in
 // cccd_mont. All 256-bit inputs (digest, signature r/s, public key x/y) use
-// little-endian 32-bit word order (index 0 = LSW), matching sw/secure_boot.c
+// little-endian 32-bit word order (index 0 = LSW), matching vp/boot_rom/secure_boot.c
 // and sw/example/otbn/p256_vector.h.
 // Sets *valid_out to true iff the public key is on P-256 and the signature is
 // valid. Returns HAL_OK if the hardware completed without bus/timeout error.

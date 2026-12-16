@@ -6,15 +6,21 @@ include(../hw/memory_map.cmake)
 set(CCCD_FIRMWARE_NAME uart_echo CACHE STRING "Firmware target name")
 set(CCCD_FIRMWARE_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/example/uart_echo/main.c"
   CACHE FILEPATH "Firmware application source")
+option(CCCD_SECURE_BOOT "Build with ECDSA-P256 verified boot" OFF)
+set(CCCD_BOOT_SIGNING_KEY "" CACHE FILEPATH "ECDSA-P256 private key for signing images")
+set(CCCD_UART_PORT "" CACHE STRING "Serial/PTY device for flashing firmware (e.g. /dev/pts/X or /dev/ttyUSB0)")
+
+if(NOT CCCD_PYTHON)
+  find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  set(CCCD_PYTHON "${Python3_EXECUTABLE}")
+endif()
+
 set(firmware_target "${CCCD_FIRMWARE_NAME}")
 
 set(generated "${CMAKE_CURRENT_BINARY_DIR}/generated")
 get_filename_component(opentitan_dir "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/opentitan" ABSOLUTE)
 
 configure_file(device/cccd.h.in "${generated}/cccd.h" @ONLY)
-set(image_base ${CCCD_ROM_BASE})
-set(image_size ${CCCD_ROM_SIZE})
-configure_file(device/cccd.ld.in "${generated}/boot_rom.ld" @ONLY)
 set(image_base ${CCCD_FLASH_BASE})
 set(image_size ${CCCD_FLASH_SIZE})
 math(EXPR manifest_offset "${CCCD_FLASH_SIZE} - ${CCCD_FLASH_PAGE_SIZE}")
@@ -49,7 +55,7 @@ add_executable(${firmware_target}
   "${opentitan_dir}/sw/device/lib/base/math.c"
   "${opentitan_dir}/sw/device/lib/dif/dif_uart.c"
 )
-add_executable(boot_rom boot_rom.c)
+
 function(configure_image target script)
   target_sources(${target} PRIVATE device/startup_cccd.S device/system_cccd.c)
   set_target_properties(${target} PROPERTIES SUFFIX ".elf")
@@ -59,13 +65,24 @@ function(configure_image target script)
     "${opentitan_dir}/sw/device/lib/dif")
   set(riscv_flags -march=rv32imc_zicsr_zifencei -mabi=ilp32)
   target_compile_options(${target} PRIVATE
+    $<$<COMPILE_LANGUAGE:ASM>:--target=riscv32-unknown-elf>
     ${riscv_flags} -Os -ffreestanding -ffunction-sections -fdata-sections)
   target_link_options(${target} PRIVATE
     ${riscv_flags} "--ld-path=${CCCD_RISCV_LLD}" -nostdlib -Wl,--gc-sections "-T${script}")
   set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS "${script}")
 endfunction()
-configure_image(boot_rom "${generated}/boot_rom.ld")
+
 configure_image(${firmware_target} "${generated}/firmware.ld")
+
+set(flash_bin "${CMAKE_CURRENT_BINARY_DIR}/${firmware_target}.bin")
+add_custom_command(
+  OUTPUT "${flash_bin}"
+  COMMAND ${CCCD_OBJCOPY_COMMAND} -O binary "$<TARGET_FILE:${firmware_target}>" "${flash_bin}"
+  DEPENDS ${firmware_target}
+  VERBATIM)
+
+set(flash_outputs "${flash_bin}")
+set(flash_image "${flash_bin}")
 
 if(CCCD_SECURE_BOOT)
   find_program(CCCD_OPENSSL openssl REQUIRED)
@@ -73,47 +90,27 @@ if(CCCD_SECURE_BOOT)
   if(CCCD_BOOT_SIGNING_KEY)
     set(sign_key "${CCCD_BOOT_SIGNING_KEY}")
   else()
-    set(sign_key "${CMAKE_CURRENT_BINARY_DIR}/boot-test-key.pem")
-    add_custom_command(
-      OUTPUT "${sign_key}"
-      COMMAND "${CCCD_OPENSSL}" genpkey -algorithm EC -pkeyopt ec_paramgen_curve:prime256v1
-        -out "${sign_key}"
-      VERBATIM)
+    set(sign_key "${CMAKE_CURRENT_SOURCE_DIR}/boot_dev_key.pem")
   endif()
-  set(boot_key "${generated}/boot_key.h")
-  add_custom_command(
-    OUTPUT "${boot_key}"
-    COMMAND "${CCCD_PYTHON}" "${sign_tool}" --openssl "${CCCD_OPENSSL}"
-      public-key "${sign_key}" "${boot_key}"
-    DEPENDS "${sign_key}" "${sign_tool}"
-    VERBATIM)
-  target_sources(boot_rom PRIVATE secure_boot.c "${boot_key}")
-  target_compile_definitions(boot_rom PRIVATE CCCD_SECURE_BOOT=1)
-endif()
-
-set(rom "${CMAKE_CURRENT_BINARY_DIR}/boot_rom.vmem")
-set(boot_binary "${CMAKE_CURRENT_BINARY_DIR}/boot_rom.bin")
-set(flash "${CMAKE_CURRENT_BINARY_DIR}/${firmware_target}.bin")
-add_custom_command(
-  OUTPUT "${boot_binary}" "${rom}"
-  COMMAND ${CCCD_OBJCOPY_COMMAND} -O binary "$<TARGET_FILE:boot_rom>" "${boot_binary}"
-  COMMAND "${CCCD_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/bin_to_vmem.py" "${boot_binary}" "${rom}"
-  DEPENDS boot_rom bin_to_vmem.py
-  VERBATIM)
-add_custom_command(
-  OUTPUT "${flash}"
-  COMMAND ${CCCD_OBJCOPY_COMMAND} -O binary "$<TARGET_FILE:${firmware_target}>" "${flash}"
-  DEPENDS ${firmware_target}
-  VERBATIM)
-if(CCCD_SECURE_BOOT)
   set(signed_flash "${CMAKE_CURRENT_BINARY_DIR}/${firmware_target}.signed.bin")
   add_custom_command(
     OUTPUT "${signed_flash}"
     COMMAND "${CCCD_PYTHON}" "${sign_tool}" --openssl "${CCCD_OPENSSL}"
-      sign "${sign_key}" "${flash}" "${signed_flash}"
+      sign "${sign_key}" "${flash_bin}" "${signed_flash}"
       --manifest-offset "${manifest_offset}" --entry-offset "${CCCD_ENTRY_OFFSET}"
-    DEPENDS "${flash}" "${sign_key}" "${sign_tool}"
+    DEPENDS "${flash_bin}" "${sign_key}" "${sign_tool}"
     VERBATIM)
-  list(APPEND flash "${signed_flash}")
+  list(APPEND flash_outputs "${signed_flash}")
+  set(flash_image "${signed_flash}")
 endif()
-add_custom_target(boot_images ALL DEPENDS "${boot_binary}" "${rom}" ${flash})
+
+add_custom_target(firmware_images ALL DEPENDS ${flash_outputs})
+
+add_custom_target(flash
+  COMMAND "${CCCD_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/flash_uart.py"
+    --image "${flash_image}"
+    --port "${CCCD_UART_PORT}"
+    --baud "${CCCD_UART_BAUD}"
+  DEPENDS ${flash_outputs} "${CMAKE_CURRENT_SOURCE_DIR}/flash_uart.py"
+  USES_TERMINAL
+  VERBATIM)

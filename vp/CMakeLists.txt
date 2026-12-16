@@ -1,3 +1,10 @@
+cmake_minimum_required(VERSION 3.24)
+project(cccd_vp LANGUAGES CXX)
+
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE "Release" CACHE STRING "Build type" FORCE)
+endif()
+
 if(POLICY CMP0144)
   cmake_policy(SET CMP0144 NEW)
 endif()
@@ -15,6 +22,36 @@ if(NOT "$ENV{VERILATOR_ROOT}" STREQUAL "")
   unset(VERILATOR_BIN CACHE)
 endif()
 find_package(verilator CONFIG REQUIRED HINTS ENV VERILATOR_ROOT)
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+
+include(../cmake/opentitan.cmake)
+include(../hw/memory_map.cmake)
+include(ExternalProject)
+
+option(CCCD_SECURE_BOOT "Build boot ROM with ECDSA-P256 verified boot" OFF)
+set(CCCD_BOOT_KEY_DIR "${CMAKE_CURRENT_SOURCE_DIR}" CACHE PATH
+  "Directory containing boot_key.h for secure boot")
+option(CCCD_AES_ROUND_TRACE "Enable AES round trace output in simulation" OFF)
+option(CCCD_ISO7816_READER "Enable built-in ISO 7816 reader fixture" OFF)
+set(RISCV_TOOLCHAIN_ROOT "" CACHE PATH "LLVM installation prefix for the RV32 boot ROM")
+
+get_filename_component(cccd_root "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
+set(boot_rom_dir "${CMAKE_CURRENT_BINARY_DIR}/boot_rom")
+set(CCCD_ROM_BINARY "${boot_rom_dir}/boot_rom.bin")
+
+ExternalProject_Add(cccd_boot_rom
+  SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/boot_rom"
+  BINARY_DIR "${boot_rom_dir}"
+  CMAKE_ARGS
+    "-DCMAKE_TOOLCHAIN_FILE=${cccd_root}/cmake/riscv-toolchain.cmake"
+    "-DRISCV_TOOLCHAIN_ROOT=${RISCV_TOOLCHAIN_ROOT}"
+    "-DCCCD_PYTHON=${Python3_EXECUTABLE}"
+    "-DCCCD_SECURE_BOOT=${CCCD_SECURE_BOOT}"
+    "-DCCCD_BOOT_KEY_DIR=${CCCD_BOOT_KEY_DIR}"
+  BUILD_ALWAYS TRUE
+  BUILD_BYPRODUCTS "${CCCD_ROM_BINARY}"
+  INSTALL_COMMAND ""
+)
 
 foreach(name IN ITEMS ROM_BASE ROM_SIZE SRAM_BASE SRAM_SIZE UART0_BASE UART0_SIZE
     FLASH_BASE FLASH_SIZE FLASH_CTRL_BASE FLASH_CTRL_SIZE OTBN_BASE OTBN_SIZE
@@ -31,23 +68,22 @@ add_custom_command(
   OUTPUT "${embedded_rom}"
   COMMAND "${Python3_EXECUTABLE}" "${embed_tool}"
     "${CCCD_ROM_BINARY}" "${embedded_rom}" "${CCCD_ROM_SIZE_DEC}"
-  DEPENDS "${CCCD_ROM_BINARY}" "${embed_tool}"
+  DEPENDS cccd_boot_rom "${CCCD_ROM_BINARY}" "${embed_tool}"
   VERBATIM)
 
 add_executable(cccd-vp src/main.cpp src/uart_pty.cpp "${embedded_rom}")
 target_compile_features(cccd-vp PRIVATE cxx_std_17)
 target_link_libraries(cccd-vp PRIVATE util)
 target_compile_definitions(cccd-vp PRIVATE
-  "CCCD_DEFAULT_FLASH=\"${CCCD_FLASH}\""
   "CCCD_DEFAULT_LOG=\"${CMAKE_BINARY_DIR}/uart0.log\"")
-add_dependencies(cccd-vp cccd_firmware)
+add_dependencies(cccd-vp cccd_boot_rom)
 
-if(CCCD_FIRMWARE_NAME STREQUAL "iso7816_contact")
+if(CCCD_ISO7816_READER)
   target_sources(cccd-vp PRIVATE src/iso7816_reader.cpp)
   target_compile_definitions(cccd-vp PRIVATE CCCD_ISO7816_READER=1)
 endif()
 
-if(CCCD_FIRMWARE_NAME STREQUAL "aes")
+if(CCCD_AES_ROUND_TRACE)
   set(aes_trace_arg +define+CCCD_AES_ROUND_TRACE)
 endif()
 
@@ -97,23 +133,3 @@ add_custom_target(run_vp
   USES_TERMINAL
   VERBATIM
 )
-
-if(BUILD_TESTING AND CCCD_FIRMWARE_NAME STREQUAL "iso7816_contact")
-  add_test(NAME cccd.iso7816_contact COMMAND "$<TARGET_FILE:cccd-vp>")
-  set_tests_properties(cccd.iso7816_contact PROPERTIES TIMEOUT 180)
-elseif(BUILD_TESTING AND NOT CCCD_SECURE_BOOT AND CCCD_FIRMWARE_NAME STREQUAL "uart_echo")
-  add_test(NAME cccd.uart_echo
-    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/uart_echo.py"
-      "$<TARGET_FILE:cccd-vp>")
-  set_tests_properties(cccd.uart_echo PROPERTIES TIMEOUT 20)
-elseif(BUILD_TESTING AND NOT CCCD_SECURE_BOOT AND CCCD_FIRMWARE_NAME STREQUAL "sha256")
-  add_test(NAME cccd.sha256
-    COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/sha256.py"
-      "$<TARGET_FILE:cccd-vp>")
-  set_tests_properties(cccd.sha256 PROPERTIES TIMEOUT 900)
-elseif(BUILD_TESTING AND NOT CCCD_SECURE_BOOT AND CCCD_FIRMWARE_NAME STREQUAL "montgomery")
-  add_test(NAME cccd.montgomery
-    COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/montgomery.py"
-      "$<TARGET_FILE:cccd-vp>")
-  set_tests_properties(cccd.montgomery PROPERTIES TIMEOUT 780)
-endif()
