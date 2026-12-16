@@ -200,15 +200,22 @@ class UartBootClient:
                 raise EOFError("UART port closed while waiting for response")
             self._rx_buf.extend(chunk)
 
-    def send_command(self, cmd: int, addr: int = 0, data: bytes = b"") -> int:
+    def send_command(
+        self,
+        cmd: int,
+        addr: int = 0,
+        data: bytes = b"",
+        timeout: float | None = None,
+    ) -> int:
         frame = build_frame(cmd, addr, data)
         cmd_name = CMD_NAMES.get(cmd, f"0x{cmd:02x}")
         max_attempts = max(1, self.retries + 1)
+        cmd_timeout = self.timeout if timeout is None else timeout
 
         for attempt in range(1, max_attempts + 1):
             try:
-                self._write_all(frame, self.timeout)
-                status, _resp_cmd, info = self._read_response(cmd, self.timeout)
+                self._write_all(frame, cmd_timeout)
+                status, _resp_cmd, info = self._read_response(cmd, cmd_timeout)
             except TimeoutError:
                 if attempt < max_attempts:
                     print(
@@ -256,7 +263,7 @@ def flash_image(client: UartBootClient, image_path: str) -> None:
     start_time = time.monotonic()
 
     print(f"Connecting to bootloader on {client.port} ({client.baud} 8N1)...")
-    info = client.send_command(CMD_SYNC)
+    info = client.send_command(CMD_SYNC, timeout=min(client.timeout, 5.0))
     page_size = (info >> 16) & 0xFFFF
     num_pages = info & 0xFFFF
     flash_size = page_size * num_pages
@@ -276,8 +283,8 @@ def flash_image(client: UartBootClient, image_path: str) -> None:
         )
 
     blank_page = b"\xff" * page_size
-    pages_erased = 0
-    bytes_written = 0
+    plan: list[tuple[int, list[tuple[int, bytes]]]] = []
+    total_bytes = 0
 
     for page in range(num_pages):
         page_addr = page * page_size
@@ -290,24 +297,62 @@ def flash_image(client: UartBootClient, image_path: str) -> None:
         if page_data == blank_page:
             continue
 
-        client.send_command(CMD_ERASE_PAGE, addr=page_addr)
-        pages_erased += 1
-
+        chunks: list[tuple[int, bytes]] = []
         offset = 0
         while offset < page_size:
             chunk_len = min(MAX_CHUNK_SIZE, page_size - offset)
             chunk = page_data[offset : offset + chunk_len]
-            if chunk != b"\xff" * chunk_len:
-                client.send_command(
-                    CMD_WRITE_CHUNK, addr=page_addr + offset, data=chunk
-                )
-                bytes_written += chunk_len
+            # Trim leading/trailing erased 0xFFFFFFFF words within the chunk.
+            lead = 0
+            while lead + 4 <= len(chunk) and chunk[lead : lead + 4] == b"\xff\xff\xff\xff":
+                lead += 4
+            end = len(chunk)
+            while end - 4 >= lead and chunk[end - 4 : end] == b"\xff\xff\xff\xff":
+                end -= 4
+            if end > lead:
+                trimmed = chunk[lead:end]
+                chunks.append((page_addr + offset + lead, trimmed))
+                total_bytes += len(trimmed)
             offset += chunk_len
+        plan.append((page_addr, chunks))
+
+    is_tty = sys.stdout.isatty()
+    total_pages = len(plan)
+    pages_erased = 0
+    bytes_written = 0
+
+    def print_progress(page_idx: int) -> None:
+        pct = 100 if total_bytes == 0 else (bytes_written * 100) // total_bytes
+        bar_width = 24
+        filled = (pct * bar_width) // 100
+        bar = "#" * filled + "-" * (bar_width - filled)
+        line = (
+            f"Flashing: [{bar}] {pct:3d}% "
+            f"({bytes_written}/{total_bytes} bytes, page {page_idx}/{total_pages})"
+        )
+        if is_tty:
+            print(f"\r{line}", end="", flush=True)
+        else:
+            print(line, flush=True)
+
+    print_progress(0)
+    for page_idx, (page_addr, chunks) in enumerate(plan, start=1):
+        client.send_command(CMD_ERASE_PAGE, addr=page_addr)
+        pages_erased += 1
+        print_progress(page_idx)
+
+        for chunk_addr, trimmed in chunks:
+            client.send_command(CMD_WRITE_CHUNK, addr=chunk_addr, data=trimmed)
+            bytes_written += len(trimmed)
+            print_progress(page_idx)
+
+    if is_tty:
+        print(flush=True)
 
     client.send_command(CMD_BOOT)
     elapsed = time.monotonic() - start_time
     print(
-        f"Boot started: {pages_erased} pages erased, {bytes_written} bytes written "
+        f"Boot succeed: {pages_erased} pages erased, {bytes_written} bytes written "
         f"in {elapsed:.2f}s"
     )
 
@@ -330,8 +375,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument(
         "--timeout",
         type=float,
-        default=5.0,
-        help="Per-command response timeout in seconds (default: 5.0)",
+        default=30.0,
+        help="Per-command response timeout in seconds (default: 30.0)",
     )
     parser.add_argument(
         "--retries",
@@ -350,8 +395,8 @@ def main(argv: list[str] | None = None) -> int:
         print(
             "Error: no UART port specified.\n"
             "Provide a serial or PTY device via --port or the CCCD_UART_PORT environment variable:\n"
-            "  Virtual Platform: CCCD_UART_PORT=/dev/pts/X cmake --build --preset build --target flash\n"
-            "  Hardware board:   CCCD_UART_PORT=/dev/ttyUSB0 cmake --build --preset build --target flash",
+            "  Virtual Platform: cmake -E env CCCD_UART_PORT=/dev/pts/X cmake --build --preset build --target flash\n"
+            "  Hardware board:   cmake -E env CCCD_UART_PORT=/dev/ttyUSB0 cmake --build --preset build --target flash",
             file=sys.stderr,
         )
         return 2
