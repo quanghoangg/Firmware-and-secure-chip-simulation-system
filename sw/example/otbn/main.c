@@ -45,7 +45,7 @@ static HAL_StatusTypeDef verify(const UART_HandleTypeDef *uart, const OTBN_Handl
 
 int main(void) {
   const UART_HandleTypeDef uart = {
-      .Instance = CCCD_UART0_BASE, .ClockHz = SystemCoreClock, .BaudRate = CCCD_UART_BAUD,
+      .Instance = CCCD_UART1_BASE, .ClockHz = SystemCoreClock, .BaudRate = CCCD_UART_BAUD,
   };
   const OTBN_HandleTypeDef otbn = {.Instance = CCCD_OTBN_BASE};
   const ENTROPY_SRC_HandleTypeDef entropy = {.Instance = CCCD_ENTROPY_SRC_BASE};

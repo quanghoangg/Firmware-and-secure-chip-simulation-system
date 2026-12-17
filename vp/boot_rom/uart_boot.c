@@ -7,6 +7,7 @@
 
 enum {
   kFlashPollLimit = 200000u,
+  kUartPollLimit = 200000u,
   kHeaderBytes = 12u,
   kMaxChunkBytes = 256u,
 
@@ -47,6 +48,28 @@ static uint32_t crc32_update(uint32_t crc, const uint8_t *data, size_t len) {
   return crc;
 }
 
+static bool uart_wait_bits(__I uint32_t *reg, uint32_t mask, uint32_t value) {
+  for (unsigned i = 0; i < kUartPollLimit; ++i) {
+    if ((*reg & mask) == value) {
+      return true;
+    }
+  }
+  return false;
+}
+
+void boot_uart1_log(const char *msg) {
+  const uint32_t nco =
+      (uint32_t)((((uint64_t)CCCD_UART_BAUD << 20) / CCCD_CLOCK_HZ) & UART_CTRL_NCO_MASK);
+  UART1->CTRL = CCCD_FIELD_PREP(UART_CTRL_NCO_MASK, UART_CTRL_NCO_POS, nco) | UART_CTRL_TX;
+  while (*msg != '\0') {
+    if (!uart_wait_bits(&UART1->STATUS, UART_STATUS_TXFULL, 0u)) {
+      return;
+    }
+    UART1->WDATA = (uint8_t)*msg++;
+  }
+  (void)uart_wait_bits(&UART1->STATUS, UART_STATUS_TXIDLE, UART_STATUS_TXIDLE);
+}
+
 static void uart_init(void) {
   UART0->CTRL = 0u;
   UART0->FIFO_CTRL = UART_FIFO_CTRL_RXRST | UART_FIFO_CTRL_TXRST;
@@ -70,12 +93,6 @@ static void uart_tx_byte(uint8_t byte) {
 static void uart_tx_bytes(const uint8_t *data, size_t len) {
   for (size_t i = 0; i < len; ++i) {
     uart_tx_byte(data[i]);
-  }
-}
-
-static void uart_tx_str(const char *str) {
-  while (*str != '\0') {
-    uart_tx_byte((uint8_t)*str++);
   }
 }
 
@@ -233,7 +250,7 @@ bool uart_boot_load(void) {
   }
 
   uart_init();
-  uart_tx_str("CCCD_BOOT_READY\r\n");
+  boot_uart1_log("CCCD_BOOT_READY\r\n");
 
   uint8_t header[kHeaderBytes];
   uint8_t data[kMaxChunkBytes];
@@ -322,6 +339,7 @@ bool uart_boot_load(void) {
         }
         send_response(kStatusOk, cmd, 0u);
         uart_deinit();
+        boot_uart1_log("[BOOT] Flash programmed. Press 'reset' to boot.\r\n");
         return true;
       }
 

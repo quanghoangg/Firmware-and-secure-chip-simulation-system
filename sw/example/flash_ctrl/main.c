@@ -64,7 +64,7 @@ static void run_demo(const UART_HandleTypeDef *uart) {
 
 int main(void) {
   const UART_HandleTypeDef uart = {
-      .Instance = CCCD_UART0_BASE,
+      .Instance = CCCD_UART1_BASE,
       .ClockHz = SystemCoreClock,
       .BaudRate = CCCD_UART_BAUD,
   };

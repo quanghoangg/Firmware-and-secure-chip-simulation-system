@@ -1,6 +1,7 @@
 module vp_top (
   input logic clk_i,
   input logic rst_ni,
+  input logic boot_mode_i,
   input logic card_clk_i,
   input logic card_rst_ni,
   input logic reader_drive_low_i,
@@ -10,6 +11,7 @@ module vp_top (
   import cccd_soc_pkg::*;
 
   logic uart_rx, uart_tx;
+  logic uart1_rx, uart1_tx;
   logic card_io, card_io_en;
   // One digital, pulled-up I/O line shared by the reader and card.
   assign contact_io_o = !reader_drive_low_i && (!card_io_en || card_io);
@@ -26,15 +28,22 @@ module vp_top (
   cccd_top u_chip (
     .clk_i, .rst_ni, .cpu_fault_o,
     .uart_rx_i(uart_rx), .uart_tx_o(uart_tx),
+    .uart1_rx_i(uart1_rx), .uart1_tx_o(uart1_tx),
+    .boot_mode_i,
     .card_clk_i, .card_rst_ni, .card_io_i(contact_io_o),
     .card_io_o(card_io), .card_io_en_o(card_io_en),
     .entropy_rng_enable_o(entropy_rng_enable),
     .entropy_rng_valid_i(entropy_rng_enable), .entropy_rng_bits_i(entropy_rng_bits)
   );
 
-  uartdpi #(.FREQ(ClockHz), .BAUD(UartBaud)) u_uart (
+  uartdpi #(.FREQ(ClockHz), .BAUD(UartBaud), .NAME("uart0")) u_uart (
     .clk_i, .rst_ni, .active(1'b1),
     .tx_o(uart_rx), .rx_i(uart_tx)
+  );
+
+  uartdpi #(.FREQ(ClockHz), .BAUD(UartBaud), .NAME("uart1")) u_uart1 (
+    .clk_i, .rst_ni, .active(1'b1),
+    .tx_o(uart1_rx), .rx_i(uart1_tx)
   );
 
 `ifdef CCCD_AES_ROUND_TRACE
@@ -46,7 +55,7 @@ module vp_top (
 
   function automatic void write_trace(input string message);
     for (int i = 0; i < message.len(); ++i) begin
-      void'(uartdpi_write(u_uart.ctx, int'(message[i])));
+      void'(uartdpi_write(u_uart1.ctx, int'(message[i])));
     end
   endfunction
 

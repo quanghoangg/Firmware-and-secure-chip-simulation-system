@@ -5,6 +5,7 @@
 
 #include "boot_key.h"
 #include "cccd.h"
+#include "uart_boot.h"
 
 enum {
   kScalarWords = 8u,
@@ -13,8 +14,11 @@ enum {
   kCsrngGenerate = 3u,
   kCsrngUninstantiate = 5u,
   kManifestOffset = CCCD_FLASH_SIZE - CCCD_FLASH_PAGE_SIZE,
+  kVerifiedFlagOffset = kManifestOffset + 0x80u,
   kManifestMagic = 0x44434343u,  // "CCCD" as a little-endian word.
   kManifestVersion = 1u,
+  kVerifiedMagic0 = 0x56455249u,  // "VERI"
+  kVerifiedMagic1 = 0x46494544u,  // "FIED"
   kPollLimit = 200000u,
   kMulPollLimit = 10000u,
 };
@@ -30,6 +34,12 @@ typedef struct {
 
 _Static_assert(__builtin_offsetof(manifest_t, r) == 16u && sizeof(manifest_t) == 80u,
                "Manifest layout must match sign_fw.py");
+_Static_assert(kVerifiedFlagOffset >= kManifestOffset + sizeof(manifest_t),
+               "VERIFIED flag must not overlap manifest");
+_Static_assert((kVerifiedFlagOffset % FLASH_CTRL_PARAM_REG_BUS_PGM_RES_BYTES) == 0u,
+               "VERIFIED flag must be aligned to flash program window");
+_Static_assert(kVerifiedFlagOffset + 2u * sizeof(uint32_t) <= CCCD_FLASH_SIZE,
+               "VERIFIED flag must fit inside flash");
 _Static_assert(CCCD_FLASH_SIZE / CCCD_FLASH_PAGE_SIZE <= FLASH_CTRL_MP_REGION_SIZE_MASK,
                "Flash region zero must cover the entire flash");
 
@@ -97,19 +107,169 @@ static void random_jitter(uint32_t seed) {
 }
 
 static void boot_log(const char *message) {
-  const uint32_t nco =
-      (uint32_t)((((uint64_t)CCCD_UART_BAUD << 20) / CCCD_CLOCK_HZ) & UART_CTRL_NCO_MASK);
-  UART0->CTRL = CCCD_FIELD_PREP(UART_CTRL_NCO_MASK, UART_CTRL_NCO_POS, nco) | UART_CTRL_TX;
-  while (*message != '\0') {
-    if (!wait_bits(&UART0->STATUS, UART_STATUS_TXFULL, 0u, 0u)) {
-      return;
+  boot_uart1_log(message);
+}
+
+static uint64_t read_mcycle64(void) {
+  uint32_t hi1;
+  uint32_t lo;
+  uint32_t hi2;
+  do {
+    __asm__ volatile("csrr %0, mcycleh" : "=r"(hi1));
+    __asm__ volatile("csrr %0, mcycle" : "=r"(lo));
+    __asm__ volatile("csrr %0, mcycleh" : "=r"(hi2));
+  } while (hi1 != hi2);
+  return ((uint64_t)hi1 << 32) | lo;
+}
+
+static uint64_t u64_divmod_u32(uint64_t num, uint32_t den, uint32_t *rem_out) {
+  uint64_t quot = 0u;
+  uint64_t rem = 0u;
+  if (den == 0u) {
+    if (rem_out != NULL) {
+      *rem_out = 0u;
     }
-    UART0->WDATA = (uint8_t)*message++;
+    return 0u;
   }
-  wait_bits(&UART0->STATUS, UART_STATUS_TXIDLE, UART_STATUS_TXIDLE, 0u);
+  for (unsigned i = 0; i < 64u; ++i) {
+    rem = (rem << 1) | (uint64_t)((num >> 63) & 1u);
+    num <<= 1;
+    quot <<= 1;
+    if (rem >= (uint64_t)den) {
+      rem -= (uint64_t)den;
+      quot |= 1u;
+    }
+  }
+  if (rem_out != NULL) {
+    *rem_out = (uint32_t)rem;
+  }
+  return quot;
+}
+
+static uint64_t u64_div_u32(uint64_t num, uint32_t den) {
+  return u64_divmod_u32(num, den, NULL);
+}
+
+static char *append_str(char *dst, const char *src) {
+  while (*src != '\0') {
+    *dst++ = *src++;
+  }
+  return dst;
+}
+
+static char *append_u64(char *dst, uint64_t val) {
+  char tmp[20];
+  unsigned len = 0u;
+  do {
+    uint32_t digit = 0u;
+    val = u64_divmod_u32(val, 10u, &digit);
+    tmp[len++] = (char)('0' + digit);
+  } while (val != 0u);
+  while (len > 0u) {
+    *dst++ = tmp[--len];
+  }
+  return dst;
+}
+
+static void boot_progress(unsigned pct) {
+  if (pct > 100u) {
+    pct = 100u;
+  }
+  char line[48];
+  char *p = line;
+  *p++ = '\r';
+  p = append_str(p, "Verifying: [");
+  const unsigned filled = (pct * 24u) / 100u;
+  for (unsigned i = 0; i < 24u; ++i) {
+    *p++ = i < filled ? '#' : '-';
+  }
+  *p++ = ']';
+  *p++ = ' ';
+  if (pct >= 100u) {
+    *p++ = '1';
+    *p++ = '0';
+    *p++ = '0';
+  } else {
+    *p++ = ' ';
+    *p++ = pct >= 10u ? (char)('0' + (pct / 10u)) : ' ';
+    *p++ = (char)('0' + (pct % 10u));
+  }
+  *p++ = '%';
+  *p = '\0';
+  boot_log(line);
+}
+
+static void boot_log_result(const char *status, uint64_t start_cycles) {
+  const uint64_t elapsed = read_mcycle64() - start_cycles;
+  const uint64_t ms = u64_div_u32(elapsed * (uint64_t)1000u, CCCD_CLOCK_HZ);
+  char buf[96];
+  char *p = buf;
+  p = append_str(p, status);
+  p = append_str(p, " (");
+  p = append_u64(p, elapsed);
+  p = append_str(p, " cycles, ");
+  p = append_u64(p, ms);
+  p = append_str(p, " ms)\r\n");
+  *p = '\0';
+  boot_log(buf);
+}
+
+static bool write_verified_flag(void) {
+  if (!wait_bits(&FLASH_CTRL->CTRL_REGWEN, FLASH_CTRL_CTRL_REGWEN_EN,
+                 FLASH_CTRL_CTRL_REGWEN_EN, 0u)) {
+    return false;
+  }
+  if ((FLASH_CTRL->REGION_CFG_REGWEN[0] & FLASH_CTRL_REGION_CFG_REGWEN_EN) == 0u) {
+    return false;
+  }
+
+  const uint32_t bounds = CCCD_FIELD_PREP(FLASH_CTRL_MP_REGION_SIZE_MASK,
+                                          FLASH_CTRL_MP_REGION_SIZE_POS,
+                                          CCCD_FLASH_SIZE / CCCD_FLASH_PAGE_SIZE);
+  uint32_t config = FLASH_CTRL_MP_REGION_CFG_RESVAL;
+  config = CCCD_FIELD_SET(config, FLASH_CTRL_MP_REGION_CFG_EN_MASK,
+                          FLASH_CTRL_MP_REGION_CFG_EN_POS, CCCD_MUBI4_TRUE);
+  config = CCCD_FIELD_SET(config, FLASH_CTRL_MP_REGION_CFG_RD_EN_MASK,
+                          FLASH_CTRL_MP_REGION_CFG_RD_EN_POS, CCCD_MUBI4_TRUE);
+  config = CCCD_FIELD_SET(config, FLASH_CTRL_MP_REGION_CFG_PROG_EN_MASK,
+                          FLASH_CTRL_MP_REGION_CFG_PROG_EN_POS, CCCD_MUBI4_TRUE);
+
+  FLASH_CTRL->MP_REGION[0] = bounds;
+  FLASH_CTRL->MP_REGION_CFG[0] = config;
+
+  FLASH_CTRL->OP_STATUS = 0u;
+  FLASH_CTRL->ADDR = kVerifiedFlagOffset;
+  uint32_t control = CCCD_FIELD_SET(FLASH_CTRL_CONTROL_RESVAL,
+                                    FLASH_CTRL_CONTROL_OP_MASK,
+                                    FLASH_CTRL_CONTROL_OP_POS,
+                                    FLASH_CTRL_CONTROL_OP_PROG);
+  control = CCCD_FIELD_SET(control, FLASH_CTRL_CONTROL_NUM_MASK,
+                           FLASH_CTRL_CONTROL_NUM_POS, 1u);  // 2 words = 8 bytes.
+  control |= FLASH_CTRL_CONTROL_START;
+  FLASH_CTRL->CONTROL = control;
+
+  const uint32_t flag_words[2] = {kVerifiedMagic0, kVerifiedMagic1};
+  for (unsigned i = 0; i < 2u; ++i) {
+    if (!wait_bits(&FLASH_CTRL->STATUS, FLASH_CTRL_STATUS_PROG_FULL, 0u, 0u)) {
+      return false;
+    }
+    FLASH_CTRL->PROG_FIFO = flag_words[i];
+  }
+
+  if (!wait_bits(&FLASH_CTRL->OP_STATUS, FLASH_CTRL_OP_STATUS_DONE,
+                 FLASH_CTRL_OP_STATUS_DONE, 0u)) {
+    return false;
+  }
+  const uint32_t result = FLASH_CTRL->OP_STATUS;
+  FLASH_CTRL->OP_STATUS = 0u;
+  return (result & FLASH_CTRL_OP_STATUS_ERR) == 0u;
 }
 
 static bool lock_flash(void) {
+  if (!wait_bits(&FLASH_CTRL->CTRL_REGWEN, FLASH_CTRL_CTRL_REGWEN_EN,
+                 FLASH_CTRL_CTRL_REGWEN_EN, 0u)) {
+    return false;
+  }
   // The first region has priority. Leave program/erase disabled and lock it
   // over all pages, including the manifest. Bank erase has a separate lock.
   const uint32_t bounds = CCCD_FIELD_PREP(FLASH_CTRL_MP_REGION_SIZE_MASK,
@@ -619,6 +779,7 @@ static bool verify_signature(const volatile manifest_t *manifest, const uint32_t
   if (!u256_equal(lhs, rhs)) {
     return false;
   }
+  boot_progress(5u);
 
   // 3. Compute scalars mod n: w = s^(-1), u1 = digest*w, u2 = r*w (mod n).
   uint32_t s_m[8], w_m[8], z_red[8], z_m[8], r_m[8], u1_m[8], u2_m[8], u1[8], u2[8];
@@ -627,6 +788,7 @@ static bool verify_signature(const volatile manifest_t *manifest, const uint32_t
       !mont_pow(s_m, kP256NMinus2, kP256RModN, w_m)) {
     return false;
   }
+  boot_progress(15u);
   u256_copy(z_red, digest);
   if (u256_gte(z_red, kP256N)) {
     mod_sub(z_red, z_red, kP256N, kP256N);
@@ -690,6 +852,10 @@ static bool verify_signature(const volatile manifest_t *manifest, const uint32_t
       if (!point_randomize(&acc, lam_m, lam2_m, lam3_m)) return false;
       randomized = true;
     }
+    if ((bit & 15) == 0) {
+      const unsigned step = (unsigned)(255 - bit) >> 4;
+      boot_progress(20u + step * 5u);
+    }
   }
 
   if (acc.inf || u256_is_zero(acc.z)) {
@@ -707,6 +873,7 @@ static bool verify_signature(const volatile manifest_t *manifest, const uint32_t
   if (u256_gte(rx, kP256N)) {
     mod_sub(rx, rx, kP256N, kP256N);
   }
+  boot_progress(100u);
 
   random_jitter(rand_words[9]);
   return u256_equal(rx, sig_r);
@@ -730,28 +897,52 @@ static bool restrict_execution(uint32_t image_bytes) {
 }
 
 bool secure_boot_verify(void) {
-  const volatile manifest_t *manifest =
+  const uint64_t start_cycles = read_mcycle64();
+  const volatile manifest_t *const manifest =
       (const volatile manifest_t *)(uintptr_t)(CCCD_FLASH_BASE + kManifestOffset);
+  const uint32_t size = manifest->image_bytes;
+  const bool header_valid =
+      manifest->magic == kManifestMagic && manifest->format == kManifestVersion &&
+      manifest->entry_offset == CCCD_FLASH_ENTRY - CCCD_FLASH_BASE &&
+      size >= manifest->entry_offset + sizeof(uint32_t) && size <= kManifestOffset &&
+      (size % sizeof(uint32_t)) == 0u;
+
+  if (!header_valid) {
+    (void)lock_flash();
+    boot_log_result("SECURE_BOOT_FAIL", start_cycles);
+    return false;
+  }
+
+  const volatile uint32_t *const verified_flag =
+      (const volatile uint32_t *)(uintptr_t)(CCCD_FLASH_BASE + kVerifiedFlagOffset);
+  if (verified_flag[0] == kVerifiedMagic0 && verified_flag[1] == kVerifiedMagic1) {
+    const bool valid = lock_flash() && restrict_execution(size);
+    boot_log_result(valid ? "SECURE_BOOT_FAST_OK" : "SECURE_BOOT_FAIL", start_cycles);
+    return valid;
+  }
+
+  boot_progress(0u);
+
   uint32_t digest[kScalarWords];
   uint32_t rand_words[12];
-  bool valid = lock_flash();
+  bool valid = hash_image((const volatile uint8_t *)manifest, size, digest) &&
+               csrng_generate_words(rand_words);
   if (valid) {
-    const uint32_t size = manifest->image_bytes;
-    valid = manifest->magic == kManifestMagic && manifest->format == kManifestVersion &&
-            manifest->entry_offset == CCCD_FLASH_ENTRY - CCCD_FLASH_BASE &&
-            size >= manifest->entry_offset + sizeof(uint32_t) && size <= kManifestOffset &&
-            size % sizeof(uint32_t) == 0u &&
-            hash_image((const volatile uint8_t *)manifest, size, digest) &&
-            csrng_generate_words(rand_words);
-    if (valid) {
-      random_jitter(rand_words[8]);
-      valid = verify_signature(manifest, digest, rand_words);
-    }
-    if (valid) {
-      random_jitter(rand_words[10]);
-      valid = restrict_execution(size);
-    }
+    random_jitter(rand_words[8]);
+    valid = verify_signature(manifest, digest, rand_words);
   }
-  boot_log(valid ? "SECURE_BOOT_OK\r\n" : "SECURE_BOOT_FAIL\r\n");
+  if (valid) {
+    valid = write_verified_flag();
+  }
+  const bool locked = lock_flash();
+  if (valid && locked) {
+    random_jitter(rand_words[10]);
+    valid = restrict_execution(size);
+  } else {
+    valid = false;
+  }
+
+  boot_log("\r\n");
+  boot_log_result(valid ? "SECURE_BOOT_OK" : "SECURE_BOOT_FAIL", start_cycles);
   return valid;
 }

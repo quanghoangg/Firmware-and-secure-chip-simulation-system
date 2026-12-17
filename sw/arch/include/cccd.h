@@ -19,6 +19,7 @@
 #include "regs/cccd_otbn_regs.h"
 #include "regs/cccd_iso7816_regs.h"
 #include "regs/cccd_mont_regs.h"
+#include "regs/cccd_boot_ctrl_regs.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -26,6 +27,7 @@ extern "C" {
 
 /* STM32 CMSIS-style peripheral register block pointers */
 #define UART0       ((UART_TypeDef *)CCCD_UART0_BASE)
+#define UART1       ((UART_TypeDef *)CCCD_UART1_BASE)
 #define AES         ((AES_TypeDef *)CCCD_AES_BASE)
 #define HMAC        ((HMAC_TypeDef *)CCCD_HMAC_BASE)
 #define KMAC        ((KMAC_TypeDef *)CCCD_KMAC_BASE)
@@ -36,6 +38,7 @@ extern "C" {
 #define OTBN        ((OTBN_TypeDef *)CCCD_OTBN_BASE)
 #define ISO7816     ((ISO7816_TypeDef *)CCCD_ISO7816_BASE)
 #define MONT        ((MONT_TypeDef *)CCCD_MONT_BASE)
+#define BOOT_CTRL   ((BOOT_CTRL_TypeDef *)CCCD_BOOT_CTRL_BASE)
 
 extern uint32_t SystemCoreClock;
 void SystemInit(void);

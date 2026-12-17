@@ -3,16 +3,34 @@
 #include <charconv>
 #include <csignal>
 #include <cstdint>
+#include <fcntl.h>
 #include <iostream>
 #include <poll.h>
 #include <string>
 #include <string_view>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "Vvp_top.h"
 #include "Vvp_top__Dpi.h"
 #ifdef CCCD_ISO7816_READER
 #include "iso7816_reader.h"
+#endif
+
+extern "C" {
+bool cccd_uart0_rx_pending(void);
+void cccd_uart0_set_rx_enabled(bool enabled);
+}
+
+#ifndef CCCD_DEFAULT_LOG_UART0
+#define CCCD_DEFAULT_LOG_UART0 "uart0.log"
+#endif
+#ifndef CCCD_DEFAULT_LOG_UART1
+#ifdef CCCD_DEFAULT_LOG
+#define CCCD_DEFAULT_LOG_UART1 CCCD_DEFAULT_LOG
+#else
+#define CCCD_DEFAULT_LOG_UART1 "uart1.log"
+#endif
 #endif
 
 namespace {
@@ -23,13 +41,14 @@ void Stop(int) { stop_requested = 1; }
 
 struct Options {
   std::string flash;
-  std::string uart_log = CCCD_DEFAULT_LOG;
+  std::string uart0_log = CCCD_DEFAULT_LOG_UART0;
+  std::string uart1_log = CCCD_DEFAULT_LOG_UART1;
   std::uint64_t cycles = 0;
   bool auto_run = false;
 };
 
 void PrintUsage(std::ostream &out) {
-  out << "Usage: cccd-vp [--run] [--flash FW.bin] [--uart-log FILE] [--cycles COUNT]\n";
+  out << "Usage: cccd-vp [--run] [--flash FW.bin] [--uart-log FILE] [--uart0-log FILE] [--cycles COUNT]\n";
 }
 
 void PrintPrompt() {
@@ -40,8 +59,9 @@ void PrintHelp() {
   std::cout << "Commands:\n"
             << "  r, run     Start or resume simulation\n"
             << "  p, pause   Pause simulation\n"
-            << "  reset      Reset chip into boot_rom (keeps UART PTY open)\n"
-            << "  s, status  Show simulation state, cycle count, and rst_ni\n"
+            << "  reset      Reset chip for normal flash boot (boot_mode=0)\n"
+            << "  boot       Reset chip into UART0 bootloader (boot_mode=1)\n"
+            << "  s, status  Show simulation state, cycle count, rst_ni, and boot_mode\n"
             << "  h, help    Show this help message\n"
             << "  q, quit    Exit simulator\n";
 }
@@ -66,6 +86,70 @@ std::string NormalizeCommand(std::string_view raw) {
   return result;
 }
 
+int TryOpenControllingTty() {
+  int fd = -1;
+  do {
+    fd = open("/dev/tty", O_RDONLY | O_CLOEXEC);
+  } while (fd < 0 && errno == EINTR);
+  return fd;
+}
+
+int OpenConsoleFd(bool &owns_fd) {
+  owns_fd = false;
+  if (isatty(STDIN_FILENO) != 0) {
+    return STDIN_FILENO;
+  }
+
+  bool try_tty = false;
+  struct stat st {};
+  if (fstat(STDIN_FILENO, &st) != 0) {
+    try_tty = true;
+  } else if (S_ISCHR(st.st_mode)) {
+    // Non-TTY character device such as /dev/null (e.g. under cmake --workflow).
+    try_tty = true;
+  } else if (S_ISFIFO(st.st_mode) || S_ISSOCK(st.st_mode)) {
+    pollfd pfd{};
+    pfd.fd = STDIN_FILENO;
+    pfd.events = POLLIN;
+    int ready = 0;
+    do {
+      ready = poll(&pfd, 1, 0);
+    } while (ready < 0 && errno == EINTR);
+    if (ready > 0 && (pfd.revents & POLLIN) == 0 &&
+        (pfd.revents & (POLLHUP | POLLERR | POLLNVAL)) != 0) {
+      try_tty = true;
+    }
+  }
+
+  if (try_tty) {
+    const int tty_fd = TryOpenControllingTty();
+    if (tty_fd >= 0) {
+      owns_fd = true;
+      return tty_fd;
+    }
+  }
+  return STDIN_FILENO;
+}
+
+struct ConsoleHandle {
+  int fd = STDIN_FILENO;
+  bool owned = false;
+
+  void Reset(int new_fd, bool new_owned) {
+    if (owned && fd >= 0) {
+      close(fd);
+    }
+    fd = new_fd;
+    owned = new_owned;
+  }
+
+  ~ConsoleHandle() {
+    if (owned && fd >= 0) {
+      close(fd);
+    }
+  }
+};
+
 bool ParseOptions(int argc, char **argv, Options &options) {
   for (int i = 1; i < argc; ++i) {
     const std::string_view option = argv[i];
@@ -80,7 +164,9 @@ bool ParseOptions(int argc, char **argv, Options &options) {
     if (option == "--flash") {
       options.flash = value;
     } else if (option == "--uart-log") {
-      options.uart_log = value;
+      options.uart1_log = value;
+    } else if (option == "--uart0-log") {
+      options.uart0_log = value;
     } else if (option == "--cycles") {
       const auto parsed = std::from_chars(value.begin(), value.end(), options.cycles);
       if (parsed.ec != std::errc{} || parsed.ptr != value.end()) {
@@ -110,12 +196,14 @@ int main(int argc, char **argv) {
   std::signal(SIGTERM, Stop);
 
   VerilatedContext context;
-  const std::string uart_plusarg = "+UARTDPI_LOG_uart0=" + options.uart_log;
-  const char *sim_args[] = {argv[0], uart_plusarg.c_str()};
-  context.commandArgs(2, sim_args);
+  const std::string uart0_plusarg = "+UARTDPI_LOG_uart0=" + options.uart0_log;
+  const std::string uart1_plusarg = "+UARTDPI_LOG_uart1=" + options.uart1_log;
+  const char *sim_args[] = {argv[0], uart0_plusarg.c_str(), uart1_plusarg.c_str()};
+  context.commandArgs(3, sim_args);
 
   Vvp_top top{&context};
   top.clk_i = 0;
+  top.boot_mode_i = 0;
   top.card_clk_i = 0;
   top.card_rst_ni = 0;
   top.reader_drive_low_i = 0;
@@ -143,18 +231,45 @@ int main(int argc, char **argv) {
 
   constexpr std::uint64_t reset_cycles = 8;
   constexpr std::uint64_t console_poll_interval = 2048;
+  constexpr std::uint64_t uart0_poll_interval = 1024;
   constexpr int paused_poll_ms = 50;
 
   std::uint64_t cycle = 0;
   std::uint64_t reset_remaining = reset_cycles;
   bool running = options.auto_run;
+  bool in_boot_mode = false;
+  cccd_uart0_set_rx_enabled(false);
+  bool owns_console_fd = false;
+  ConsoleHandle console{OpenConsoleFd(owns_console_fd), owns_console_fd};
   bool stdin_open = true;
+  bool saw_any_input = false;
+  bool tried_tty_fallback = console.owned || (isatty(console.fd) != 0);
   std::string line_buf;
   int result = 0;
 #ifdef CCCD_ISO7816_READER
   Iso7816Reader reader;
   auto reader_result = Iso7816Reader::Result::Running;
 #endif
+
+  auto trigger_reset = [&](bool boot_mode) {
+    in_boot_mode = boot_mode;
+    cccd_uart0_set_rx_enabled(boot_mode);
+    top.boot_mode_i = boot_mode ? 1 : 0;
+    top.card_clk_i = 0;
+    top.card_rst_ni = 0;
+    top.reader_drive_low_i = 0;
+    if (!top.rst_ni) {
+      top.rst_ni = 1;
+      top.eval();
+    }
+    top.rst_ni = 0;
+    top.eval();
+    reset_remaining = reset_cycles;
+#ifdef CCCD_ISO7816_READER
+    reader = Iso7816Reader{};
+    reader_result = Iso7816Reader::Result::Running;
+#endif
+  };
 
   auto dispatch_command = [&](std::string_view raw_line) {
     const std::string cmd = NormalizeCommand(raw_line);
@@ -173,27 +288,20 @@ int main(int argc, char **argv) {
       std::cout << "Paused at cycle " << cycle << ".\n";
       PrintPrompt();
     } else if (cmd == "reset") {
-      top.card_clk_i = 0;
-      top.card_rst_ni = 0;
-      top.reader_drive_low_i = 0;
-      if (!top.rst_ni) {
-        top.rst_ni = 1;
-        top.eval();
-      }
-      top.rst_ni = 0;
-      top.eval();
-      reset_remaining = reset_cycles;
-#ifdef CCCD_ISO7816_READER
-      reader = Iso7816Reader{};
-      reader_result = Iso7816Reader::Result::Running;
-#endif
+      trigger_reset(false);
       running = true;
-      std::cout << "Resetting chip...\n";
+      std::cout << "Resetting chip (normal boot)...\n";
+      PrintPrompt();
+    } else if (cmd == "boot") {
+      trigger_reset(true);
+      running = true;
+      std::cout << "Resetting chip into UART0 bootloader...\n";
       PrintPrompt();
     } else if (cmd == "s" || cmd == "status") {
       std::cout << (running ? "RUNNING" : "PAUSED")
                 << " cycle=" << cycle
-                << " rst_ni=" << static_cast<int>(top.rst_ni) << '\n';
+                << " rst_ni=" << static_cast<int>(top.rst_ni)
+                << " boot_mode=" << static_cast<int>(top.boot_mode_i) << '\n';
       PrintPrompt();
     } else if (cmd == "h" || cmd == "help") {
       PrintHelp();
@@ -211,7 +319,7 @@ int main(int argc, char **argv) {
       return;
     }
     pollfd pfd{};
-    pfd.fd = STDIN_FILENO;
+    pfd.fd = console.fd;
     pfd.events = POLLIN;
     const int ready = poll(&pfd, 1, timeout_ms);
     if (ready < 0) {
@@ -233,10 +341,11 @@ int main(int argc, char **argv) {
       char buf[256];
       ssize_t n = 0;
       do {
-        n = read(STDIN_FILENO, buf, sizeof(buf));
+        n = read(console.fd, buf, sizeof(buf));
       } while (n < 0 && errno == EINTR && !stop_requested);
 
       if (n > 0) {
+        saw_any_input = true;
         line_buf.append(buf, static_cast<std::size_t>(n));
         std::size_t nl = 0;
         while (!stop_requested && (nl = line_buf.find('\n')) != std::string::npos) {
@@ -258,6 +367,14 @@ int main(int argc, char **argv) {
         const std::string tail = std::move(line_buf);
         line_buf.clear();
         dispatch_command(tail);
+      }
+      if (!running && !stop_requested && !saw_any_input && !tried_tty_fallback) {
+        tried_tty_fallback = true;
+        const int tty_fd = TryOpenControllingTty();
+        if (tty_fd >= 0) {
+          console.Reset(tty_fd, true);
+          return;
+        }
       }
       stdin_open = false;
       if (!running && !stop_requested) {
@@ -283,6 +400,13 @@ int main(int argc, char **argv) {
       if (stop_requested || !running) {
         continue;
       }
+    }
+
+    if (!in_boot_mode && reset_remaining == 0 &&
+        (cycle % uart0_poll_interval) == 0 && cccd_uart0_rx_pending()) {
+      trigger_reset(true);
+      std::cout << "\n[VP] UART0 upload detected -> resetting chip into bootloader.\n";
+      PrintPrompt();
     }
 
     if (reset_remaining > 0) {

@@ -64,14 +64,14 @@ static HAL_StatusTypeDef run_command(const UART_HandleTypeDef *uart, char *line)
     return write_text(uart, "\x1b[2J\x1b[H");
   }
   if (text_equal(line, "info")) {
-    return write_text(uart, "cccd RV32 on VP, UART0\r\n");
+    return write_text(uart, "cccd RV32 on VP, UART1\r\n");
   }
   return write_text(uart, "Unknown command. Type help.\r\n");
 }
 
 int main(void) {
   const UART_HandleTypeDef console = {
-      .Instance = CCCD_UART0_BASE,
+      .Instance = CCCD_UART1_BASE,
       .ClockHz = SystemCoreClock,
       .BaudRate = CCCD_UART_BAUD,
   };

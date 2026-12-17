@@ -352,8 +352,8 @@ def flash_image(client: UartBootClient, image_path: str) -> None:
     client.send_command(CMD_BOOT)
     elapsed = time.monotonic() - start_time
     print(
-        f"Boot succeed: {pages_erased} pages erased, {bytes_written} bytes written "
-        f"in {elapsed:.2f}s"
+        f"Flash succeed: {pages_erased} pages erased, {bytes_written} bytes written "
+        f"in {elapsed:.2f}s. Press 'reset' on VP (or chip) to boot."
     )
 
 
@@ -367,7 +367,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument(
         "--port",
         default="",
-        help="UART device path (falls back to CCCD_UART_PORT environment variable)",
+        help="UART0 bootloader device path (falls back to CCCD_UART_PORT environment variable)",
     )
     parser.add_argument(
         "--baud", type=int, default=115200, help="UART baud rate (default: 115200)"
@@ -393,8 +393,8 @@ def main(argv: list[str] | None = None) -> int:
     port = args.port.strip() if args.port else os.environ.get("CCCD_UART_PORT", "").strip()
     if not port:
         print(
-            "Error: no UART port specified.\n"
-            "Provide a serial or PTY device via --port or the CCCD_UART_PORT environment variable:\n"
+            "Error: no UART0 bootloader port specified.\n"
+            "Provide the UART0 device (printed as 'UART uart0: /dev/pts/X' by VP) via --port or CCCD_UART_PORT:\n"
             "  Virtual Platform: cmake -E env CCCD_UART_PORT=/dev/pts/X cmake --build --preset build --target flash\n"
             "  Hardware board:   cmake -E env CCCD_UART_PORT=/dev/ttyUSB0 cmake --build --preset build --target flash",
             file=sys.stderr,

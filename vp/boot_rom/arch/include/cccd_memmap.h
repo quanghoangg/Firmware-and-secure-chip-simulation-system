@@ -26,5 +26,9 @@
 #define CCCD_CSRNG_BASE       (0x40006000u)
 #define CCCD_FLASH_CTRL_BASE  (0x40008000u)
 #define CCCD_MONT_BASE        (0x4000A000u)
+#define CCCD_UART1_BASE       (0x4000B000u)
+#define CCCD_UART1_SIZE       (0x00001000u)
+#define CCCD_BOOT_CTRL_BASE   (0x4000C000u)
+#define CCCD_BOOT_CTRL_SIZE   (0x00000100u)
 
 #endif /* CCCD_MEMMAP_H_ */

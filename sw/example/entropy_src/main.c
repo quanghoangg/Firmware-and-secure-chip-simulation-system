@@ -50,7 +50,7 @@ static HAL_StatusTypeDef wait_for_enter(const UART_HandleTypeDef *uart, bool *sk
 
 int main(void) {
   const UART_HandleTypeDef uart = {
-      .Instance = CCCD_UART0_BASE,
+      .Instance = CCCD_UART1_BASE,
       .ClockHz = SystemCoreClock,
       .BaudRate = CCCD_UART_BAUD,
   };

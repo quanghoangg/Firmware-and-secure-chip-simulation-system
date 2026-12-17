@@ -53,6 +53,12 @@ extern "C" {
 #define CCCD_MONT_BASE         ((uintptr_t)0x4000A000u)
 #define CCCD_MONT_SIZE         (0x00001000u)
 
+#define CCCD_UART1_BASE        ((uintptr_t)0x4000B000u)
+#define CCCD_UART1_SIZE        (0x00001000u)
+
+#define CCCD_BOOT_CTRL_BASE    ((uintptr_t)0x4000C000u)
+#define CCCD_BOOT_CTRL_SIZE    (0x00000100u)
+
 #define CCCD_OTBN_BASE         ((uintptr_t)0x40010000u)
 #define CCCD_OTBN_SIZE         (0x00010000u)
 

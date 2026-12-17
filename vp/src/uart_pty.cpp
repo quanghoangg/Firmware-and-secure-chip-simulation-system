@@ -2,7 +2,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fcntl.h>
+#include <poll.h>
 #include <pty.h>
+#include <string_view>
 #include <termios.h>
 #include <unistd.h>
 
@@ -16,6 +18,9 @@ struct UartPty {
   FILE *log;
   char received;
 };
+
+UartPty *g_uart0 = nullptr;
+bool g_uart0_rx_enabled = false;
 
 [[noreturn]] void Fail(const char *operation) {
   std::perror(operation);
@@ -58,6 +63,10 @@ void *uartdpi_create(const char *name, const char *log_file_path, const char *) 
     Fail(log_file_path);
   }
 
+  if (name != nullptr && std::string_view(name) == "uart0") {
+    g_uart0 = uart;
+  }
+
   std::printf("UART %s: %s\nUART log: %s\n", name, device, log_file_path);
   std::fflush(stdout);
   return uart;
@@ -66,6 +75,9 @@ void *uartdpi_create(const char *name, const char *log_file_path, const char *) 
 void uartdpi_close(void *context) {
   auto *uart = static_cast<UartPty *>(context);
   if (uart != nullptr) {
+    if (uart == g_uart0) {
+      g_uart0 = nullptr;
+    }
     std::fclose(uart->log);
     close(uart->slave);
     close(uart->master);
@@ -73,8 +85,29 @@ void uartdpi_close(void *context) {
   }
 }
 
+extern "C" bool cccd_uart0_rx_pending(void) {
+  if (g_uart0 == nullptr) {
+    return false;
+  }
+  pollfd pfd{};
+  pfd.fd = g_uart0->master;
+  pfd.events = POLLIN;
+  int ready = 0;
+  do {
+    ready = poll(&pfd, 1, 0);
+  } while (ready < 0 && errno == EINTR);
+  return ready > 0 && (pfd.revents & POLLIN) != 0;
+}
+
+extern "C" void cccd_uart0_set_rx_enabled(bool enabled) {
+  g_uart0_rx_enabled = enabled;
+}
+
 int uartdpi_can_read(void *context) {
   auto *uart = static_cast<UartPty *>(context);
+  if (uart == g_uart0 && !g_uart0_rx_enabled) {
+    return 0;
+  }
   ssize_t bytes;
   do {
     bytes = read(uart->master, &uart->received, 1);

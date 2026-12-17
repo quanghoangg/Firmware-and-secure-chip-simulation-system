@@ -65,7 +65,8 @@ add_executable(cccd-vp src/main.cpp src/uart_pty.cpp "${embedded_rom}")
 target_compile_features(cccd-vp PRIVATE cxx_std_17)
 target_link_libraries(cccd-vp PRIVATE util)
 target_compile_definitions(cccd-vp PRIVATE
-  "CCCD_DEFAULT_LOG=\"${CMAKE_BINARY_DIR}/uart0.log\"")
+  "CCCD_DEFAULT_LOG_UART0=\"${CMAKE_BINARY_DIR}/uart0.log\""
+  "CCCD_DEFAULT_LOG_UART1=\"${CMAKE_BINARY_DIR}/uart1.log\"")
 add_dependencies(cccd-vp cccd_boot_rom)
 
 if(CCCD_ISO7816_READER)
