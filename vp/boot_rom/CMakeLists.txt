@@ -1,11 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 project(cccd_boot_rom LANGUAGES C ASM)
 
-get_filename_component(cccd_root "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
-set(opentitan_dir "${cccd_root}/third_party/opentitan")
-
-include("${cccd_root}/hw/memory_map.cmake")
-
 if(NOT CCCD_PYTHON)
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
   set(CCCD_PYTHON "${Python3_EXECUTABLE}")
@@ -19,34 +14,30 @@ if("${CCCD_BOOT_KEY_DIR}" STREQUAL "")
   set(CCCD_BOOT_KEY_DIR "${_default_boot_key_dir}")
 endif()
 
-set(generated "${CMAKE_CURRENT_BINARY_DIR}/generated")
-configure_file(device/cccd.h.in "${generated}/cccd.h" @ONLY)
-
-set(image_base ${CCCD_ROM_BASE})
-set(image_size ${CCCD_ROM_SIZE})
-configure_file(device/cccd.ld.in "${generated}/boot_rom.ld" @ONLY)
+set(rom_linker_script "${CMAKE_CURRENT_SOURCE_DIR}/arch/ld/rom.ld")
 
 add_executable(boot_rom
+  arch/startup/startup_rom.S
   boot_rom.c
   uart_boot.c
-  device/startup_cccd.S
-  device/system_cccd.c
 )
 set_target_properties(boot_rom PROPERTIES SUFFIX ".elf")
 target_include_directories(boot_rom PRIVATE
-  "${opentitan_dir}"
-  "${generated}"
+  "${CMAKE_CURRENT_SOURCE_DIR}/arch/include"
   "${CMAKE_CURRENT_SOURCE_DIR}"
-  "${opentitan_dir}/sw/device/lib/base/freestanding"
 )
 
 set(riscv_flags --target=riscv32-unknown-elf -march=rv32imc_zicsr_zifencei -mabi=ilp32)
 target_compile_options(boot_rom PRIVATE
-  ${riscv_flags} -Os -ffreestanding -ffunction-sections -fdata-sections)
+  ${riscv_flags}
+  -Os -ffreestanding -ffunction-sections -fdata-sections
+  $<$<COMPILE_LANGUAGE:C>:-Wall;-Wextra;-Werror>
+)
 target_link_options(boot_rom PRIVATE
   ${riscv_flags} "--ld-path=${CCCD_RISCV_LLD}" -nostdlib -Wl,--gc-sections
-  "-T${generated}/boot_rom.ld")
-set_property(TARGET boot_rom APPEND PROPERTY LINK_DEPENDS "${generated}/boot_rom.ld")
+  "-T${rom_linker_script}"
+)
+set_property(TARGET boot_rom APPEND PROPERTY LINK_DEPENDS "${rom_linker_script}")
 
 if(CCCD_SECURE_BOOT)
   if(NOT EXISTS "${CCCD_BOOT_KEY_DIR}/boot_key.h")

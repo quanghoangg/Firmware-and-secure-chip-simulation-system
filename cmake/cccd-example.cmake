@@ -1,4 +1,3 @@
-include("${CMAKE_CURRENT_LIST_DIR}/../hw/memory_map.cmake")
 include(ExternalProject)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
@@ -34,11 +33,11 @@ function(cccd_add_example CCCD_FIRMWARE_NAME firmware_source)
   )
 
   add_custom_target(flash
-    COMMAND "${Python3_EXECUTABLE}" "${cccd_root}/sw/flash_uart.py"
+    COMMAND "${Python3_EXECUTABLE}" "${cccd_root}/sw/tools/flash_uart.py"
       --image "${CCCD_FLASH}"
       --port "${CCCD_UART_PORT}"
-      --baud "${CCCD_UART_BAUD}"
-    DEPENDS cccd_firmware "${cccd_root}/sw/flash_uart.py"
+      --baud 115200
+    DEPENDS cccd_firmware "${cccd_root}/sw/tools/flash_uart.py"
     USES_TERMINAL
     VERBATIM
   )

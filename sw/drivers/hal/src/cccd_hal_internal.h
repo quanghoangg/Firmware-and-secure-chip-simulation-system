@@ -1,17 +1,17 @@
 #ifndef CCCD_HAL_INTERNAL_H_
 #define CCCD_HAL_INTERNAL_H_
 
+#include "cccd.h"
 #include "cccd_hal_def.h"
-#include "sw/device/lib/base/mmio.h"
 
 enum { kHalPollLimit = 200000 };
 
-static inline HAL_StatusTypeDef hal_wait_bits(mmio_region_t region, ptrdiff_t offset,
-                                               uint32_t mask, uint32_t value,
-                                               uint32_t error_mask) {
+static inline HAL_StatusTypeDef hal_wait_bits(volatile const uint32_t *reg,
+                                              uint32_t mask, uint32_t value,
+                                              uint32_t error_mask) {
   for (unsigned i = 0; i < kHalPollLimit; ++i) {
-    const uint32_t status = mmio_region_read32(region, offset);
-    if ((status & error_mask) != 0) {
+    const uint32_t status = *reg;
+    if ((status & error_mask) != 0u) {
       return HAL_ERROR;
     }
     if ((status & mask) == value) {

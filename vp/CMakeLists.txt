@@ -24,8 +24,7 @@ endif()
 find_package(verilator CONFIG REQUIRED HINTS ENV VERILATOR_ROOT)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
-include(../cmake/opentitan.cmake)
-include(../hw/memory_map.cmake)
+include(../cmake/cccd-rtl.cmake)
 include(ExternalProject)
 
 option(CCCD_SECURE_BOOT "Build boot ROM with ECDSA-P256 verified boot" OFF)
@@ -53,21 +52,12 @@ ExternalProject_Add(cccd_boot_rom
   INSTALL_COMMAND ""
 )
 
-foreach(name IN ITEMS ROM_BASE ROM_SIZE SRAM_BASE SRAM_SIZE UART0_BASE UART0_SIZE
-    FLASH_BASE FLASH_SIZE FLASH_CTRL_BASE FLASH_CTRL_SIZE OTBN_BASE OTBN_SIZE
-    ISO7816_BASE ISO7816_SIZE MONT_BASE MONT_SIZE
-    AES_BASE AES_SIZE HMAC_BASE HMAC_SIZE KMAC_BASE KMAC_SIZE
-    ENTROPY_SRC_BASE ENTROPY_SRC_SIZE CSRNG_BASE CSRNG_SIZE EDN_BASE EDN_SIZE)
-  math(EXPR CCCD_${name}_DEC "${CCCD_${name}}")
-endforeach()
-configure_file(../hw/rtl/cccd_soc_pkg.sv.in cccd_soc_pkg.sv @ONLY)
-
 set(embedded_rom "${CMAKE_CURRENT_BINARY_DIR}/boot_rom.cpp")
 set(embed_tool "${CMAKE_CURRENT_SOURCE_DIR}/embed_boot_rom.py")
 add_custom_command(
   OUTPUT "${embedded_rom}"
   COMMAND "${Python3_EXECUTABLE}" "${embed_tool}"
-    "${CCCD_ROM_BINARY}" "${embedded_rom}" "${CCCD_ROM_SIZE_DEC}"
+    "${CCCD_ROM_BINARY}" "${embedded_rom}" 16384
   DEPENDS cccd_boot_rom "${CCCD_ROM_BINARY}" "${embed_tool}"
   VERBATIM)
 
@@ -92,38 +82,20 @@ verilate(cccd-vp
   TOP_MODULE vp_top
   SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/rtl/opentitan.vlt"
-    "${CCCD_OPENTITAN_DIR}/hw/top_englishbreakfast/ip_autogen/flash_ctrl/lint/flash_ctrl.vlt"
-    "${CCCD_OPENTITAN_DIR}/hw/ip/otbn/lint/otbn.vlt"
-    "${CCCD_OPENTITAN_DIR}/hw/ip/aes/lint/aes.vlt"
-    "${CCCD_OPENTITAN_DIR}/hw/ip/hmac/lint/hmac.vlt"
-    "${CCCD_OPENTITAN_DIR}/hw/ip/csrng/lint/csrng.vlt"
-    "${CCCD_OPENTITAN_DIR}/hw/ip/kmac/lint/kmac.vlt"
-    "${CCCD_OPENTITAN_DIR}/hw/ip/kmac/lint/sha3.vlt"
-    "${CCCD_OPENTITAN_DIR}/hw/ip/prim/lint/prim_arbiter.vlt"
-    "${CCCD_OPENTITAN_DIR}/hw/ip/prim/lint/prim_sum_tree.vlt"
-    ${OPENTITAN_RTL_PACKAGES}
-    "${CMAKE_CURRENT_BINARY_DIR}/cccd_soc_pkg.sv"
+    ${CCCD_RTL_LINTS}
+    ${CCCD_RTL_PACKAGES}
+    "${CMAKE_CURRENT_SOURCE_DIR}/../hw/rtl/cccd_soc_pkg.sv"
     "${CMAKE_CURRENT_SOURCE_DIR}/../hw/rtl/cccd_bus.sv"
     "${CMAKE_CURRENT_SOURCE_DIR}/../hw/rtl/cccd_iso7816.sv"
     "${CMAKE_CURRENT_SOURCE_DIR}/../hw/rtl/cccd_iso7816_serial.sv"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/modexp/src/rtl/adder32.v"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/modexp/src/rtl/shl32.v"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/modexp/src/rtl/shr32.v"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/modexp/src/rtl/blockmem1r1w.v"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/modexp/src/rtl/blockmem2r1w.v"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/modexp/src/rtl/blockmem2r1wptr.v"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/modexp/src/rtl/blockmem2rptr1w.v"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/modexp/src/rtl/residue.v"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/modexp/src/rtl/montprod.v"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/modexp/src/rtl/modexp_core.v"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/modexp/src/rtl/modexp.v"
+    ${CCCD_RTL_SOURCES}
     "${CMAKE_CURRENT_SOURCE_DIR}/../hw/rtl/cccd_mont_mul256.sv"
     "${CMAKE_CURRENT_SOURCE_DIR}/../hw/rtl/cccd_mont.sv"
     "${CMAKE_CURRENT_SOURCE_DIR}/../hw/rtl/cccd_top.sv"
-    "${CCCD_OPENTITAN_DIR}/hw/dv/dpi/uartdpi/uartdpi.sv"
+    "${CMAKE_CURRENT_SOURCE_DIR}/rtl/uartdpi.sv"
     "${CMAKE_CURRENT_SOURCE_DIR}/rtl/vp_top.sv"
   VERILATOR_ARGS
-    ${OPENTITAN_RTL_ARGS}
+    ${CCCD_RTL_ARGS}
     ${aes_trace_arg}
 )
 

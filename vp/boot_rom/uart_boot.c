@@ -4,14 +4,6 @@
 #include <stdint.h>
 
 #include "cccd.h"
-#include "hw/top/flash_ctrl_regs.h"
-#include "hw/top/uart_regs.h"
-#include "sw/device/lib/base/multibits.h"
-
-#define REG32(base, offset) (*(volatile uint32_t *)((base) + (offset)))
-#define BIT32(bit) (UINT32_C(1) << (bit))
-#define FIELD(value, shift, mask, data) \
-  (((value) & ~((uint32_t)(mask) << (shift))) | ((uint32_t)(data) << (shift)))
 
 enum {
   kFlashPollLimit = 200000u,
@@ -34,7 +26,7 @@ enum {
 
 _Static_assert(CCCD_FLASH_PAGE_SIZE == FLASH_CTRL_PARAM_BYTES_PER_PAGE,
                "Flash page geometry must match flash_ctrl");
-_Static_assert(CCCD_FLASH_SIZE / CCCD_FLASH_PAGE_SIZE <= FLASH_CTRL_MP_REGION_0_SIZE_0_MASK,
+_Static_assert(CCCD_FLASH_SIZE / CCCD_FLASH_PAGE_SIZE <= FLASH_CTRL_MP_REGION_SIZE_MASK,
                "Flash region zero must cover the entire flash");
 _Static_assert(CCCD_FLASH_PAGE_SIZE <= 0xFFFFu &&
                    (CCCD_FLASH_SIZE / CCCD_FLASH_PAGE_SIZE) <= 0xFFFFu,
@@ -56,24 +48,23 @@ static uint32_t crc32_update(uint32_t crc, const uint8_t *data, size_t len) {
 }
 
 static void uart_init(void) {
-  REG32(CCCD_UART0_BASE, UART_CTRL_REG_OFFSET) = 0u;
-  REG32(CCCD_UART0_BASE, UART_FIFO_CTRL_REG_OFFSET) =
-      BIT32(UART_FIFO_CTRL_RXRST_BIT) | BIT32(UART_FIFO_CTRL_TXRST_BIT);
-  REG32(CCCD_UART0_BASE, UART_OVRD_REG_OFFSET) = 0u;
-  REG32(CCCD_UART0_BASE, UART_TIMEOUT_CTRL_REG_OFFSET) = 0u;
-  REG32(CCCD_UART0_BASE, UART_INTR_ENABLE_REG_OFFSET) = 0u;
-  REG32(CCCD_UART0_BASE, UART_INTR_STATE_REG_OFFSET) = 0xFFFFFFFFu;
+  UART0->CTRL = 0u;
+  UART0->FIFO_CTRL = UART_FIFO_CTRL_RXRST | UART_FIFO_CTRL_TXRST;
+  UART0->OVRD = 0u;
+  UART0->TIMEOUT_CTRL = 0u;
+  UART0->INTR_ENABLE = 0u;
+  UART0->INTR_STATE = 0xFFFFFFFFu;
 
   const uint32_t nco =
       (uint32_t)((((uint64_t)CCCD_UART_BAUD << 20) / CCCD_CLOCK_HZ) & UART_CTRL_NCO_MASK);
-  REG32(CCCD_UART0_BASE, UART_CTRL_REG_OFFSET) =
-      (nco << UART_CTRL_NCO_OFFSET) | BIT32(UART_CTRL_TX_BIT) | BIT32(UART_CTRL_RX_BIT);
+  UART0->CTRL = CCCD_FIELD_PREP(UART_CTRL_NCO_MASK, UART_CTRL_NCO_POS, nco) |
+                UART_CTRL_TX | UART_CTRL_RX;
 }
 
 static void uart_tx_byte(uint8_t byte) {
-  while ((REG32(CCCD_UART0_BASE, UART_STATUS_REG_OFFSET) & BIT32(UART_STATUS_TXFULL_BIT)) != 0u) {
+  while ((UART0->STATUS & UART_STATUS_TXFULL) != 0u) {
   }
-  REG32(CCCD_UART0_BASE, UART_WDATA_REG_OFFSET) = byte;
+  UART0->WDATA = byte;
 }
 
 static void uart_tx_bytes(const uint8_t *data, size_t len) {
@@ -89,9 +80,9 @@ static void uart_tx_str(const char *str) {
 }
 
 static uint8_t uart_rx_byte(void) {
-  while ((REG32(CCCD_UART0_BASE, UART_STATUS_REG_OFFSET) & BIT32(UART_STATUS_RXEMPTY_BIT)) != 0u) {
+  while ((UART0->STATUS & UART_STATUS_RXEMPTY) != 0u) {
   }
-  return (uint8_t)(REG32(CCCD_UART0_BASE, UART_RDATA_REG_OFFSET) & UART_RDATA_RDATA_MASK);
+  return (uint8_t)(UART0->RDATA & UART_RDATA_MASK);
 }
 
 static void uart_rx_bytes(uint8_t *data, size_t len) {
@@ -101,16 +92,15 @@ static void uart_rx_bytes(uint8_t *data, size_t len) {
 }
 
 static void uart_wait_tx_idle(void) {
-  while ((REG32(CCCD_UART0_BASE, UART_STATUS_REG_OFFSET) & BIT32(UART_STATUS_TXIDLE_BIT)) == 0u) {
+  while ((UART0->STATUS & UART_STATUS_TXIDLE) == 0u) {
   }
 }
 
 static void uart_deinit(void) {
   uart_wait_tx_idle();
-  REG32(CCCD_UART0_BASE, UART_CTRL_REG_OFFSET) = 0u;
-  REG32(CCCD_UART0_BASE, UART_FIFO_CTRL_REG_OFFSET) =
-      BIT32(UART_FIFO_CTRL_RXRST_BIT) | BIT32(UART_FIFO_CTRL_TXRST_BIT);
-  REG32(CCCD_UART0_BASE, UART_INTR_STATE_REG_OFFSET) = 0xFFFFFFFFu;
+  UART0->CTRL = 0u;
+  UART0->FIFO_CTRL = UART_FIFO_CTRL_RXRST | UART_FIFO_CTRL_TXRST;
+  UART0->INTR_STATE = 0xFFFFFFFFu;
 }
 
 static void send_response(uint8_t status, uint8_t cmd, uint32_t info) {
@@ -137,9 +127,9 @@ static void wait_for_magic(void) {
   }
 }
 
-static bool flash_wait_bits(uint32_t offset, uint32_t mask, uint32_t value) {
+static bool flash_wait_bits(__I uint32_t *reg, uint32_t mask, uint32_t value) {
   for (unsigned i = 0; i < kFlashPollLimit; ++i) {
-    if ((REG32(CCCD_FLASH_CTRL_BASE, offset) & mask) == value) {
+    if ((*reg & mask) == value) {
       return true;
     }
   }
@@ -147,35 +137,35 @@ static bool flash_wait_bits(uint32_t offset, uint32_t mask, uint32_t value) {
 }
 
 static bool flash_wait_idle(void) {
-  const uint32_t ready = BIT32(FLASH_CTRL_CTRL_REGWEN_EN_BIT);
-  return flash_wait_bits(FLASH_CTRL_CTRL_REGWEN_REG_OFFSET, ready, ready);
+  return flash_wait_bits(&FLASH_CTRL->CTRL_REGWEN, FLASH_CTRL_CTRL_REGWEN_EN,
+                         FLASH_CTRL_CTRL_REGWEN_EN);
 }
 
 static bool flash_configure_region0(bool writable) {
   if (!flash_wait_idle()) {
     return false;
   }
-  const uint32_t regwen = REG32(CCCD_FLASH_CTRL_BASE, FLASH_CTRL_REGION_CFG_REGWEN_0_REG_OFFSET);
-  if ((regwen & BIT32(FLASH_CTRL_REGION_CFG_REGWEN_0_REGION_0_BIT)) == 0u) {
+  if ((FLASH_CTRL->REGION_CFG_REGWEN[0] & FLASH_CTRL_REGION_CFG_REGWEN_EN) == 0u) {
     return false;
   }
 
-  const uint32_t bounds =
-      (CCCD_FLASH_SIZE / CCCD_FLASH_PAGE_SIZE) << FLASH_CTRL_MP_REGION_0_SIZE_0_OFFSET;
-  const uint32_t write_en = writable ? (uint32_t)kMultiBitBool4True : (uint32_t)kMultiBitBool4False;
+  const uint32_t bounds = CCCD_FIELD_PREP(FLASH_CTRL_MP_REGION_SIZE_MASK,
+                                          FLASH_CTRL_MP_REGION_SIZE_POS,
+                                          CCCD_FLASH_SIZE / CCCD_FLASH_PAGE_SIZE);
+  const uint32_t write_en = writable ? CCCD_MUBI4_TRUE : CCCD_MUBI4_FALSE;
 
-  uint32_t config = FLASH_CTRL_MP_REGION_CFG_0_REG_RESVAL;
-  config = FIELD(config, FLASH_CTRL_MP_REGION_CFG_0_EN_0_OFFSET,
-                 FLASH_CTRL_MP_REGION_CFG_0_EN_0_MASK, kMultiBitBool4True);
-  config = FIELD(config, FLASH_CTRL_MP_REGION_CFG_0_RD_EN_0_OFFSET,
-                 FLASH_CTRL_MP_REGION_CFG_0_RD_EN_0_MASK, kMultiBitBool4True);
-  config = FIELD(config, FLASH_CTRL_MP_REGION_CFG_0_PROG_EN_0_OFFSET,
-                 FLASH_CTRL_MP_REGION_CFG_0_PROG_EN_0_MASK, write_en);
-  config = FIELD(config, FLASH_CTRL_MP_REGION_CFG_0_ERASE_EN_0_OFFSET,
-                 FLASH_CTRL_MP_REGION_CFG_0_ERASE_EN_0_MASK, write_en);
+  uint32_t config = FLASH_CTRL_MP_REGION_CFG_RESVAL;
+  config = CCCD_FIELD_SET(config, FLASH_CTRL_MP_REGION_CFG_EN_MASK,
+                          FLASH_CTRL_MP_REGION_CFG_EN_POS, CCCD_MUBI4_TRUE);
+  config = CCCD_FIELD_SET(config, FLASH_CTRL_MP_REGION_CFG_RD_EN_MASK,
+                          FLASH_CTRL_MP_REGION_CFG_RD_EN_POS, CCCD_MUBI4_TRUE);
+  config = CCCD_FIELD_SET(config, FLASH_CTRL_MP_REGION_CFG_PROG_EN_MASK,
+                          FLASH_CTRL_MP_REGION_CFG_PROG_EN_POS, write_en);
+  config = CCCD_FIELD_SET(config, FLASH_CTRL_MP_REGION_CFG_ERASE_EN_MASK,
+                          FLASH_CTRL_MP_REGION_CFG_ERASE_EN_POS, write_en);
 
-  REG32(CCCD_FLASH_CTRL_BASE, FLASH_CTRL_MP_REGION_0_REG_OFFSET) = bounds;
-  REG32(CCCD_FLASH_CTRL_BASE, FLASH_CTRL_MP_REGION_CFG_0_REG_OFFSET) = config;
+  FLASH_CTRL->MP_REGION[0] = bounds;
+  FLASH_CTRL->MP_REGION_CFG[0] = config;
   return true;
 }
 
@@ -183,34 +173,34 @@ static bool flash_start_op(uint32_t offset, uint32_t op, uint32_t word_count) {
   if (!flash_wait_idle()) {
     return false;
   }
-  REG32(CCCD_FLASH_CTRL_BASE, FLASH_CTRL_OP_STATUS_REG_OFFSET) = 0u;
-  REG32(CCCD_FLASH_CTRL_BASE, FLASH_CTRL_ADDR_REG_OFFSET) = offset;
+  FLASH_CTRL->OP_STATUS = 0u;
+  FLASH_CTRL->ADDR = offset;
 
-  uint32_t control = FIELD(FLASH_CTRL_CONTROL_REG_RESVAL, FLASH_CTRL_CONTROL_OP_OFFSET,
-                           FLASH_CTRL_CONTROL_OP_MASK, op);
-  control = FIELD(control, FLASH_CTRL_CONTROL_NUM_OFFSET, FLASH_CTRL_CONTROL_NUM_MASK,
-                  word_count - 1u);
-  control |= BIT32(FLASH_CTRL_CONTROL_START_BIT);
-  REG32(CCCD_FLASH_CTRL_BASE, FLASH_CTRL_CONTROL_REG_OFFSET) = control;
+  uint32_t control = CCCD_FIELD_SET(FLASH_CTRL_CONTROL_RESVAL,
+                                    FLASH_CTRL_CONTROL_OP_MASK,
+                                    FLASH_CTRL_CONTROL_OP_POS, op);
+  control = CCCD_FIELD_SET(control, FLASH_CTRL_CONTROL_NUM_MASK,
+                           FLASH_CTRL_CONTROL_NUM_POS, word_count - 1u);
+  control |= FLASH_CTRL_CONTROL_START;
+  FLASH_CTRL->CONTROL = control;
   return true;
 }
 
 static bool flash_finish_op(void) {
-  const uint32_t done = BIT32(FLASH_CTRL_OP_STATUS_DONE_BIT);
-  if (!flash_wait_bits(FLASH_CTRL_OP_STATUS_REG_OFFSET, done, done)) {
+  if (!flash_wait_bits(&FLASH_CTRL->OP_STATUS, FLASH_CTRL_OP_STATUS_DONE,
+                       FLASH_CTRL_OP_STATUS_DONE)) {
     return false;
   }
-  const uint32_t result = REG32(CCCD_FLASH_CTRL_BASE, FLASH_CTRL_OP_STATUS_REG_OFFSET);
-  REG32(CCCD_FLASH_CTRL_BASE, FLASH_CTRL_OP_STATUS_REG_OFFSET) = 0u;
-  return (result & BIT32(FLASH_CTRL_OP_STATUS_ERR_BIT)) == 0u;
+  const uint32_t result = FLASH_CTRL->OP_STATUS;
+  FLASH_CTRL->OP_STATUS = 0u;
+  return (result & FLASH_CTRL_OP_STATUS_ERR) == 0u;
 }
 
 static bool flash_erase_page(uint32_t offset) {
-  return flash_start_op(offset, FLASH_CTRL_CONTROL_OP_VALUE_ERASE, 1u) && flash_finish_op();
+  return flash_start_op(offset, FLASH_CTRL_CONTROL_OP_ERASE, 1u) && flash_finish_op();
 }
 
 static bool flash_program(uint32_t offset, const uint8_t *data, uint32_t byte_len) {
-  const uint32_t fifo_full = BIT32(FLASH_CTRL_STATUS_PROG_FULL_BIT);
   const uint32_t window = FLASH_CTRL_PARAM_REG_BUS_PGM_RES_BYTES;
   uint32_t words_remaining = byte_len / sizeof(uint32_t);
   const uint8_t *cursor = data;
@@ -218,14 +208,14 @@ static bool flash_program(uint32_t offset, const uint8_t *data, uint32_t byte_le
   while (words_remaining != 0u) {
     const uint32_t available = (window - (offset % window)) / sizeof(uint32_t);
     const uint32_t chunk = words_remaining < available ? words_remaining : available;
-    if (!flash_start_op(offset, FLASH_CTRL_CONTROL_OP_VALUE_PROG, chunk)) {
+    if (!flash_start_op(offset, FLASH_CTRL_CONTROL_OP_PROG, chunk)) {
       return false;
     }
     for (uint32_t i = 0; i < chunk; ++i) {
-      if (!flash_wait_bits(FLASH_CTRL_STATUS_REG_OFFSET, fifo_full, 0u)) {
+      if (!flash_wait_bits(&FLASH_CTRL->STATUS, FLASH_CTRL_STATUS_PROG_FULL, 0u)) {
         return false;
       }
-      REG32(CCCD_FLASH_CTRL_BASE, FLASH_CTRL_PROG_FIFO_REG_OFFSET) = load_le32(cursor);
+      FLASH_CTRL->PROG_FIFO = load_le32(cursor);
       cursor += sizeof(uint32_t);
     }
     if (!flash_finish_op()) {

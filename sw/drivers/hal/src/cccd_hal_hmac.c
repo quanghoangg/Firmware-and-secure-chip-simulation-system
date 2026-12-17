@@ -1,26 +1,25 @@
 #include "cccd_hal_hmac.h"
 
 #include "cccd_hal_internal.h"
-#include "hw/top/hmac_regs.h"
 
 static uint32_t digest_size(HMAC_AlgorithmTypeDef algorithm) {
   switch (algorithm) {
-    case HAL_HMAC_SHA256: return HMAC_CFG_DIGEST_SIZE_VALUE_SHA2_256;
-    case HAL_HMAC_SHA384: return HMAC_CFG_DIGEST_SIZE_VALUE_SHA2_384;
-    case HAL_HMAC_SHA512: return HMAC_CFG_DIGEST_SIZE_VALUE_SHA2_512;
-    default: return HMAC_CFG_DIGEST_SIZE_VALUE_SHA2_NONE;
+    case HAL_HMAC_SHA256: return HMAC_CFG_DIGEST_SIZE_SHA2_256;
+    case HAL_HMAC_SHA384: return HMAC_CFG_DIGEST_SIZE_SHA2_384;
+    case HAL_HMAC_SHA512: return HMAC_CFG_DIGEST_SIZE_SHA2_512;
+    default: return HMAC_CFG_DIGEST_SIZE_SHA2_NONE;
   }
 }
 
-static void load_hmac_key(mmio_region_t region, const uint8_t *key, size_t length) {
+static void load_hmac_key(HMAC_TypeDef *regs, const uint8_t *key, size_t length) {
   // The first byte of each key word occupies its most significant byte.
-  for (size_t i = 0; i < HMAC_KEY_MULTIREG_COUNT; ++i) {
+  for (size_t i = 0; i < HMAC_PARAM_NUM_KEY_WORDS; ++i) {
     uint32_t word = 0;
     for (size_t j = 0; j < sizeof(word); ++j) {
       const size_t offset = i * sizeof(word) + j;
-      word = (word << 8) | (offset < length ? key[offset] : 0);
+      word = (word << 8) | (offset < length ? key[offset] : 0u);
     }
-    mmio_region_write32(region, HMAC_KEY_0_REG_OFFSET + i * sizeof(word), word);
+    regs->KEY[i] = word;
   }
 }
 
@@ -30,51 +29,50 @@ static HAL_StatusTypeDef hmac_run(const HMAC_HandleTypeDef *hmac,
                                   const uint8_t *message, size_t length, uint8_t *digest) {
   const uint32_t size = digest_size(algorithm);
   if (hmac == NULL || hmac->Instance == 0 || digest == NULL ||
-      (message == NULL && length != 0) || size == HMAC_CFG_DIGEST_SIZE_VALUE_SHA2_NONE) {
+      (message == NULL && length != 0) || size == HMAC_CFG_DIGEST_SIZE_SHA2_NONE) {
     return HAL_ERROR;
   }
-  const mmio_region_t region = mmio_region_from_addr(hmac->Instance);
-  const uint32_t idle = 1u << HMAC_STATUS_HMAC_IDLE_BIT;
-  HAL_StatusTypeDef status =
-      hal_wait_bits(region, HMAC_STATUS_REG_OFFSET, idle, idle, 0);
+  HMAC_TypeDef *const regs = (HMAC_TypeDef *)hmac->Instance;
+  const uint32_t idle = CCCD_BIT(HMAC_STATUS_HMAC_IDLE_BIT);
+  HAL_StatusTypeDef status = hal_wait_bits(&regs->STATUS, idle, idle, 0u);
   if (status != HAL_OK) {
     return status;
   }
 
-  const uint32_t done = 1u << HMAC_INTR_STATE_HMAC_DONE_BIT;
-  const uint32_t error = 1u << HMAC_INTR_STATE_HMAC_ERR_BIT;
-  mmio_region_write32(region, HMAC_CFG_REG_OFFSET, HMAC_CFG_REG_RESVAL);
-  mmio_region_write32(region, HMAC_INTR_STATE_REG_OFFSET, done | error);
-  uint32_t config = bitfield_field32_write(
-      HMAC_CFG_REG_RESVAL, HMAC_CFG_DIGEST_SIZE_FIELD, size);
+  const uint32_t done = CCCD_BIT(HMAC_INTR_HMAC_DONE_BIT);
+  const uint32_t error = CCCD_BIT(HMAC_INTR_HMAC_ERR_BIT);
+  regs->CFG = HMAC_CFG_RESVAL;
+  regs->INTR_STATE = done | error;
+  uint32_t config = CCCD_FIELD_SET(HMAC_CFG_RESVAL, HMAC_CFG_DIGEST_SIZE_MASK,
+                                   HMAC_CFG_DIGEST_SIZE_SHIFT, size);
   if (keyed) {
-    load_hmac_key(region, key, key_length);
+    load_hmac_key(regs, key, key_length);
     // HMAC zero-pads the normalized key to the SHA-2 block size.
-    config = bitfield_field32_write(
-        config, HMAC_CFG_KEY_LENGTH_FIELD, algorithm == HAL_HMAC_SHA256
-            ? HMAC_CFG_KEY_LENGTH_VALUE_KEY_512 : HMAC_CFG_KEY_LENGTH_VALUE_KEY_1024);
-    config |= 1u << HMAC_CFG_HMAC_EN_BIT;
+    config = CCCD_FIELD_SET(config, HMAC_CFG_KEY_LENGTH_MASK, HMAC_CFG_KEY_LENGTH_SHIFT,
+                            algorithm == HAL_HMAC_SHA256 ? HMAC_CFG_KEY_LENGTH_512
+                                                         : HMAC_CFG_KEY_LENGTH_1024);
+    config |= CCCD_BIT(HMAC_CFG_HMAC_EN_BIT);
   }
-  mmio_region_write32(region, HMAC_CFG_REG_OFFSET, config | (1u << HMAC_CFG_SHA_EN_BIT));
-  mmio_region_write32(region, HMAC_CMD_REG_OFFSET, 1u << HMAC_CMD_HASH_START_BIT);
+  regs->CFG = config | CCCD_BIT(HMAC_CFG_SHA_EN_BIT);
+  regs->CMD = CCCD_BIT(HMAC_CMD_HASH_START_BIT);
   for (size_t i = 0; i < length; ++i) {
     // TL-UL applies backpressure when the input packer is full.
-    mmio_region_write8(region, HMAC_MSG_FIFO_REG_OFFSET, message[i]);
+    regs->MSG_FIFO_BYTE[0] = message[i];
   }
-  mmio_region_write32(region, HMAC_CMD_REG_OFFSET, 1u << HMAC_CMD_HASH_PROCESS_BIT);
+  regs->CMD = CCCD_BIT(HMAC_CMD_HASH_PROCESS_BIT);
 
-  status = hal_wait_bits(region, HMAC_INTR_STATE_REG_OFFSET, done, done, error);
+  status = hal_wait_bits(&regs->INTR_STATE, done, done, error);
   if (status != HAL_OK) {
     return status;
   }
-  for (size_t i = 0; i < (size_t)algorithm; i += sizeof(uint32_t)) {
-    const uint32_t word = mmio_region_read32(region, HMAC_DIGEST_0_REG_OFFSET + i);
-    hal_store_le32(digest + i, __builtin_bswap32(word));
+  const size_t words = (size_t)algorithm / sizeof(uint32_t);
+  for (size_t i = 0; i < words; ++i) {
+    hal_store_le32(digest + i * sizeof(uint32_t), __builtin_bswap32(regs->DIGEST[i]));
   }
-  mmio_region_write32(region, HMAC_INTR_STATE_REG_OFFSET, done);
+  regs->INTR_STATE = done;
   if (keyed) {
-    mmio_region_write32(region, HMAC_CFG_REG_OFFSET, HMAC_CFG_REG_RESVAL);
-    mmio_region_write32(region, HMAC_WIPE_SECRET_REG_OFFSET, 0);
+    regs->CFG = HMAC_CFG_RESVAL;
+    regs->WIPE_SECRET = 0u;
   }
   return HAL_OK;
 }

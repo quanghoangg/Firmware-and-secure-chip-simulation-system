@@ -22,11 +22,17 @@
   "buildPresets": [
     {
       "name": "build",
-      "configurePreset": "ninja"
+      "configurePreset": "ninja",
+      "targets": [
+        "run_vp"
+      ]
     },
     {
       "name": "build-secure-boot",
-      "configurePreset": "ninja-secure-boot"
+      "configurePreset": "ninja-secure-boot",
+      "targets": [
+        "run_vp"
+      ]
     }
   ],
   "workflowPresets": [

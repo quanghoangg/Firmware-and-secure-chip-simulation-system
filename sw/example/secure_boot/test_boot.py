@@ -30,7 +30,7 @@ def test_image(case, build, directory):
              "ec_paramgen_curve:prime256v1", "-out", key],
             check=True,
         )
-        signer = Path(__file__).resolve().parents[2] / "sign_fw.py"
+        signer = Path(__file__).resolve().parents[2] / "tools" / "sign_fw.py"
         subprocess.run([sys.executable, signer, "sign", key, payload, output], check=True)
     else:
         image = bytearray(signed.read_bytes())

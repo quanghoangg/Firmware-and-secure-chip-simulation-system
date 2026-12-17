@@ -1,7 +1,6 @@
 #include "cccd_hal_kmac.h"
 
 #include "cccd_hal_internal.h"
-#include "hw/top/kmac_regs.h"
 
 typedef struct {
   uint32_t mode;
@@ -11,35 +10,35 @@ typedef struct {
 } KmacConfig;
 
 static const KmacConfig kModes[] = {
-    [HAL_KMAC_SHA3_224] = {KMAC_CFG_SHADOWED_MODE_VALUE_SHA3,
-                           KMAC_CFG_SHADOWED_KSTRENGTH_VALUE_L224, 144, 28},
-    [HAL_KMAC_SHA3_256] = {KMAC_CFG_SHADOWED_MODE_VALUE_SHA3,
-                           KMAC_CFG_SHADOWED_KSTRENGTH_VALUE_L256, 136, 32},
-    [HAL_KMAC_SHA3_384] = {KMAC_CFG_SHADOWED_MODE_VALUE_SHA3,
-                           KMAC_CFG_SHADOWED_KSTRENGTH_VALUE_L384, 104, 48},
-    [HAL_KMAC_SHA3_512] = {KMAC_CFG_SHADOWED_MODE_VALUE_SHA3,
-                           KMAC_CFG_SHADOWED_KSTRENGTH_VALUE_L512, 72, 64},
-    [HAL_KMAC_SHAKE128] = {KMAC_CFG_SHADOWED_MODE_VALUE_SHAKE,
-                           KMAC_CFG_SHADOWED_KSTRENGTH_VALUE_L128, 168, 0},
-    [HAL_KMAC_SHAKE256] = {KMAC_CFG_SHADOWED_MODE_VALUE_SHAKE,
-                           KMAC_CFG_SHADOWED_KSTRENGTH_VALUE_L256, 136, 0},
-    [HAL_KMAC_128] = {KMAC_CFG_SHADOWED_MODE_VALUE_CSHAKE,
-                      KMAC_CFG_SHADOWED_KSTRENGTH_VALUE_L128, 168, 0},
-    [HAL_KMAC_256] = {KMAC_CFG_SHADOWED_MODE_VALUE_CSHAKE,
-                      KMAC_CFG_SHADOWED_KSTRENGTH_VALUE_L256, 136, 0},
+    [HAL_KMAC_SHA3_224] = {KMAC_CFG_SHADOWED_MODE_SHA3,
+                           KMAC_CFG_SHADOWED_KSTRENGTH_L224, 144, 28},
+    [HAL_KMAC_SHA3_256] = {KMAC_CFG_SHADOWED_MODE_SHA3,
+                           KMAC_CFG_SHADOWED_KSTRENGTH_L256, 136, 32},
+    [HAL_KMAC_SHA3_384] = {KMAC_CFG_SHADOWED_MODE_SHA3,
+                           KMAC_CFG_SHADOWED_KSTRENGTH_L384, 104, 48},
+    [HAL_KMAC_SHA3_512] = {KMAC_CFG_SHADOWED_MODE_SHA3,
+                           KMAC_CFG_SHADOWED_KSTRENGTH_L512, 72, 64},
+    [HAL_KMAC_SHAKE128] = {KMAC_CFG_SHADOWED_MODE_SHAKE,
+                           KMAC_CFG_SHADOWED_KSTRENGTH_L128, 168, 0},
+    [HAL_KMAC_SHAKE256] = {KMAC_CFG_SHADOWED_MODE_SHAKE,
+                           KMAC_CFG_SHADOWED_KSTRENGTH_L256, 136, 0},
+    [HAL_KMAC_128] = {KMAC_CFG_SHADOWED_MODE_CSHAKE,
+                      KMAC_CFG_SHADOWED_KSTRENGTH_L128, 168, 0},
+    [HAL_KMAC_256] = {KMAC_CFG_SHADOWED_MODE_CSHAKE,
+                      KMAC_CFG_SHADOWED_KSTRENGTH_L256, 136, 0},
 };
 
-static HAL_StatusTypeDef wait_kmac(mmio_region_t region, unsigned bit) {
-  const uint32_t alerts = (1u << KMAC_STATUS_ALERT_FATAL_FAULT_BIT) |
-                          (1u << KMAC_STATUS_ALERT_RECOV_CTRL_UPDATE_ERR_BIT);
-  const uint32_t error = 1u << KMAC_INTR_STATE_KMAC_ERR_BIT;
+static HAL_StatusTypeDef wait_kmac(const KMAC_TypeDef *regs, unsigned bit) {
+  const uint32_t alerts = CCCD_BIT(KMAC_STATUS_ALERT_FATAL_FAULT_BIT) |
+                          CCCD_BIT(KMAC_STATUS_ALERT_RECOV_CTRL_UPDATE_ERR_BIT);
+  const uint32_t error = CCCD_BIT(KMAC_INTR_KMAC_ERR_BIT);
+  const uint32_t target = CCCD_BIT(bit);
   for (unsigned i = 0; i < kHalPollLimit; ++i) {
-    const uint32_t status = mmio_region_read32(region, KMAC_STATUS_REG_OFFSET);
-    if ((status & alerts) != 0 ||
-        (mmio_region_read32(region, KMAC_INTR_STATE_REG_OFFSET) & error) != 0) {
+    const uint32_t status = regs->STATUS;
+    if ((status & alerts) != 0u || (regs->INTR_STATE & error) != 0u) {
       return HAL_ERROR;
     }
-    if (bitfield_bit32_read(status, bit)) {
+    if ((status & target) != 0u) {
       return HAL_OK;
     }
   }
@@ -50,45 +49,47 @@ HAL_StatusTypeDef HAL_KMAC_Init(const KMAC_HandleTypeDef *kmac) {
   if (kmac == NULL || kmac->Instance == 0) {
     return HAL_ERROR;
   }
-  const mmio_region_t region = mmio_region_from_addr(kmac->Instance);
-  const HAL_StatusTypeDef status = wait_kmac(region, KMAC_STATUS_SHA3_IDLE_BIT);
+  KMAC_TypeDef *const regs = (KMAC_TypeDef *)kmac->Instance;
+  const HAL_StatusTypeDef status = wait_kmac(regs, KMAC_STATUS_SHA3_IDLE_BIT);
   if (status != HAL_OK) {
     return status;
   }
   // EDN mode (zero), boot entropy disabled, refresh after each keyed operation.
-  const uint32_t config = bitfield_field32_write(
-      0, KMAC_ENTROPY_CFG_SHADOWED_EDN_MODE_REFRESH_THRESHOLD_FIELD, 1);
-  mmio_region_write32_shadowed(region, KMAC_ENTROPY_CFG_SHADOWED_REG_OFFSET, config);
-  return wait_kmac(region, KMAC_STATUS_ENTROPY_READY_BIT);
+  const uint32_t config = CCCD_FIELD_PREP(
+      KMAC_ENTROPY_CFG_SHADOWED_REFRESH_THRESHOLD_MASK,
+      KMAC_ENTROPY_CFG_SHADOWED_REFRESH_THRESHOLD_SHIFT, 1u);
+  cccd_write_shadowed(&regs->ENTROPY_CFG_SHADOWED, config);
+  return wait_kmac(regs, KMAC_STATUS_ENTROPY_READY_BIT);
 }
 
-static void configure_kmac(mmio_region_t region, const KmacConfig *mode, bool keyed) {
-  uint32_t config = bitfield_field32_write(
-      KMAC_CFG_SHADOWED_REG_RESVAL, KMAC_CFG_SHADOWED_MODE_FIELD, mode->mode);
-  config = bitfield_field32_write(config, KMAC_CFG_SHADOWED_KSTRENGTH_FIELD, mode->strength);
+static void configure_kmac(KMAC_TypeDef *regs, const KmacConfig *mode, bool keyed) {
+  uint32_t config = CCCD_FIELD_SET(KMAC_CFG_SHADOWED_RESVAL,
+                                   KMAC_CFG_SHADOWED_MODE_MASK,
+                                   KMAC_CFG_SHADOWED_MODE_SHIFT, mode->mode);
+  config = CCCD_FIELD_SET(config, KMAC_CFG_SHADOWED_KSTRENGTH_MASK,
+                          KMAC_CFG_SHADOWED_KSTRENGTH_SHIFT, mode->strength);
   if (keyed) {
-    config |= 1u << KMAC_CFG_SHADOWED_KMAC_EN_BIT;
+    config |= CCCD_BIT(KMAC_CFG_SHADOWED_KMAC_EN_BIT);
   }
-  mmio_region_write32_shadowed(region, KMAC_CFG_SHADOWED_REG_OFFSET, config);
+  cccd_write_shadowed(&regs->CFG_SHADOWED, config);
 }
 
-static void load_key(mmio_region_t region, const uint8_t *key_share0,
-                      const uint8_t *key_share1, size_t key_length) {
-  for (size_t word = 0; word < KMAC_KEY_SHARE0_MULTIREG_COUNT; ++word) {
+static void load_key(KMAC_TypeDef *regs, const uint8_t *key_share0,
+                     const uint8_t *key_share1, size_t key_length) {
+  for (size_t word = 0; word < KMAC_PARAM_NUM_WORDS_KEY; ++word) {
     const size_t offset = word * sizeof(uint32_t);
-    mmio_region_write32(region, KMAC_KEY_SHARE0_0_REG_OFFSET + offset,
-                        offset < key_length ? hal_load_le32(key_share0 + offset) : 0);
+    regs->KEY_SHARE0[word] =
+        offset < key_length ? hal_load_le32(key_share0 + offset) : 0u;
   }
-  for (size_t word = 0; word < KMAC_KEY_SHARE1_MULTIREG_COUNT; ++word) {
+  for (size_t word = 0; word < KMAC_PARAM_NUM_WORDS_KEY; ++word) {
     const size_t offset = word * sizeof(uint32_t);
-    mmio_region_write32(region, KMAC_KEY_SHARE1_0_REG_OFFSET + offset,
-                        key_share1 != NULL && offset < key_length
-                            ? hal_load_le32(key_share1 + offset) : 0);
+    regs->KEY_SHARE1[word] =
+        key_share1 != NULL && offset < key_length ? hal_load_le32(key_share1 + offset) : 0u;
   }
 }
 
-static void load_prefix(mmio_region_t region, const uint8_t *custom, size_t length) {
-  uint8_t prefix[KMAC_PREFIX_MULTIREG_COUNT * sizeof(uint32_t)];
+static void load_prefix(KMAC_TypeDef *regs, const uint8_t *custom, size_t length) {
+  uint8_t prefix[KMAC_PARAM_NUM_WORDS_PREFIX * sizeof(uint32_t)];
   // SP 800-185 encode_string("KMAC") followed by encode_string(custom).
   prefix[0] = 1;
   prefix[1] = 32;
@@ -109,46 +110,46 @@ static void load_prefix(mmio_region_t region, const uint8_t *custom, size_t leng
   for (size_t i = count; i < sizeof(prefix); ++i) {
     prefix[i] = 0;
   }
-  for (size_t i = 0; i < sizeof(prefix); i += sizeof(uint32_t)) {
-    mmio_region_write32(region, KMAC_PREFIX_0_REG_OFFSET + i, hal_load_le32(prefix + i));
+  for (size_t word = 0; word < KMAC_PARAM_NUM_WORDS_PREFIX; ++word) {
+    regs->PREFIX[word] = hal_load_le32(prefix + word * sizeof(uint32_t));
   }
 }
 
-static void write_output_length(mmio_region_t region, uint32_t bits) {
+static void write_output_length(KMAC_TypeDef *regs, uint32_t bits) {
   unsigned bytes = 1;
-  for (uint32_t remaining = bits >> 8; remaining != 0; remaining >>= 8) {
+  for (uint32_t remaining = bits >> 8; remaining != 0u; remaining >>= 8) {
     ++bytes;
   }
   // SP 800-185 right_encode(output length in bits).
   for (unsigned i = bytes; i > 0; --i) {
-    mmio_region_write8(region, KMAC_MSG_FIFO_REG_OFFSET, (uint8_t)(bits >> (8 * (i - 1))));
+    regs->MSG_FIFO_BYTE[0] = (uint8_t)(bits >> (8 * (i - 1)));
   }
-  mmio_region_write8(region, KMAC_MSG_FIFO_REG_OFFSET, (uint8_t)bytes);
+  regs->MSG_FIFO_BYTE[0] = (uint8_t)bytes;
 }
 
-static HAL_StatusTypeDef run_kmac(mmio_region_t region, const KmacConfig *mode,
+static HAL_StatusTypeDef run_kmac(KMAC_TypeDef *regs, const KmacConfig *mode,
                                   bool keyed, const uint8_t *message, size_t length,
                                   uint8_t *digest, size_t digest_length) {
-  mmio_region_write32(region, KMAC_INTR_STATE_REG_OFFSET, 1u << KMAC_INTR_STATE_KMAC_DONE_BIT);
-  mmio_region_write32(region, KMAC_CMD_REG_OFFSET, KMAC_CMD_CMD_VALUE_START);
+  regs->INTR_STATE = CCCD_BIT(KMAC_INTR_KMAC_DONE_BIT);
+  regs->CMD = KMAC_CMD_VALUE_START;
   for (size_t i = 0; i < length; ++i) {
-    mmio_region_write8(region, KMAC_MSG_FIFO_REG_OFFSET, message[i]);
+    regs->MSG_FIFO_BYTE[0] = message[i];
   }
   if (keyed) {
-    write_output_length(region, digest_length * 8);
+    write_output_length(regs, (uint32_t)(digest_length * 8));
   }
-  mmio_region_write32(region, KMAC_CMD_REG_OFFSET, KMAC_CMD_CMD_VALUE_PROCESS);
+  regs->CMD = KMAC_CMD_VALUE_PROCESS;
 
   for (size_t remaining = digest_length; remaining != 0;) {
-    const HAL_StatusTypeDef status = wait_kmac(region, KMAC_STATUS_SHA3_SQUEEZE_BIT);
+    const HAL_StatusTypeDef status = wait_kmac(regs, KMAC_STATUS_SHA3_SQUEEZE_BIT);
     if (status != HAL_OK) {
       return status;
     }
     const size_t take = remaining < mode->rate ? remaining : mode->rate;
     for (size_t i = 0; i < take;) {
-      const uint32_t share0 = mmio_region_read32(region, KMAC_STATE_REG_OFFSET + i);
-      const uint32_t share1 = mmio_region_read32(
-          region, KMAC_STATE_REG_OFFSET + KMAC_STATE_SIZE_BYTES / 2 + i);
+      const size_t word_idx = i / sizeof(uint32_t);
+      const uint32_t share0 = regs->STATE[word_idx];
+      const uint32_t share1 = regs->STATE[KMAC_STATE_SHARE_WORDS + word_idx];
       const uint32_t word = share0 ^ share1;
       for (size_t byte = 0; byte < sizeof(word) && i < take; ++byte) {
         digest[i++] = (uint8_t)(word >> (8 * byte));
@@ -157,11 +158,11 @@ static HAL_StatusTypeDef run_kmac(mmio_region_t region, const KmacConfig *mode,
     digest += take;
     remaining -= take;
     if (remaining != 0) {
-      mmio_region_write32(region, KMAC_CMD_REG_OFFSET, KMAC_CMD_CMD_VALUE_RUN);
+      regs->CMD = KMAC_CMD_VALUE_RUN;
     }
   }
-  mmio_region_write32(region, KMAC_CMD_REG_OFFSET, KMAC_CMD_CMD_VALUE_DONE);
-  return wait_kmac(region, KMAC_STATUS_SHA3_IDLE_BIT);
+  regs->CMD = KMAC_CMD_VALUE_DONE;
+  return wait_kmac(regs, KMAC_STATUS_SHA3_IDLE_BIT);
 }
 
 HAL_StatusTypeDef HAL_KMAC_Hash(const KMAC_HandleTypeDef *kmac,
@@ -176,13 +177,13 @@ HAL_StatusTypeDef HAL_KMAC_Hash(const KMAC_HandleTypeDef *kmac,
   if (mode->digest_length != 0 && digest_length != mode->digest_length) {
     return HAL_ERROR;
   }
-  const mmio_region_t region = mmio_region_from_addr(kmac->Instance);
-  const HAL_StatusTypeDef status = wait_kmac(region, KMAC_STATUS_SHA3_IDLE_BIT);
+  KMAC_TypeDef *const regs = (KMAC_TypeDef *)kmac->Instance;
+  const HAL_StatusTypeDef status = wait_kmac(regs, KMAC_STATUS_SHA3_IDLE_BIT);
   if (status != HAL_OK) {
     return status;
   }
-  configure_kmac(region, mode, false);
-  return run_kmac(region, mode, false, message, length, digest, digest_length);
+  configure_kmac(regs, mode, false);
+  return run_kmac(regs, mode, false, message, length, digest, digest_length);
 }
 
 HAL_StatusTypeDef HAL_KMAC_Compute(
@@ -199,31 +200,31 @@ HAL_StatusTypeDef HAL_KMAC_Compute(
   }
   uint32_t key_size;
   switch (key_length) {
-    case 16: key_size = KMAC_KEY_LEN_LEN_VALUE_KEY128; break;
-    case 24: key_size = KMAC_KEY_LEN_LEN_VALUE_KEY192; break;
-    case 32: key_size = KMAC_KEY_LEN_LEN_VALUE_KEY256; break;
-    case 48: key_size = KMAC_KEY_LEN_LEN_VALUE_KEY384; break;
-    case 64: key_size = KMAC_KEY_LEN_LEN_VALUE_KEY512; break;
+    case 16: key_size = KMAC_KEY_LEN_KEY128; break;
+    case 24: key_size = KMAC_KEY_LEN_KEY192; break;
+    case 32: key_size = KMAC_KEY_LEN_KEY256; break;
+    case 48: key_size = KMAC_KEY_LEN_KEY384; break;
+    case 64: key_size = KMAC_KEY_LEN_KEY512; break;
     default: return HAL_ERROR;
   }
-  const mmio_region_t region = mmio_region_from_addr(kmac->Instance);
-  HAL_StatusTypeDef status = wait_kmac(region, KMAC_STATUS_SHA3_IDLE_BIT);
+  KMAC_TypeDef *const regs = (KMAC_TypeDef *)kmac->Instance;
+  HAL_StatusTypeDef status = wait_kmac(regs, KMAC_STATUS_SHA3_IDLE_BIT);
   if (status != HAL_OK) {
     return status;
   }
-  status = wait_kmac(region, KMAC_STATUS_ENTROPY_READY_BIT);
+  status = wait_kmac(regs, KMAC_STATUS_ENTROPY_READY_BIT);
   if (status != HAL_OK) {
     return status;
   }
   const KmacConfig *mode = &kModes[algorithm];
-  configure_kmac(region, mode, true);
-  mmio_region_write32(region, KMAC_KEY_LEN_REG_OFFSET, key_size);
-  load_key(region, key_share0, key_share1, key_length);
-  load_prefix(region, custom, custom_length);
+  configure_kmac(regs, mode, true);
+  regs->KEY_LEN = key_size;
+  load_key(regs, key_share0, key_share1, key_length);
+  load_prefix(regs, custom, custom_length);
 
-  status = run_kmac(region, mode, true, message, length, digest, digest_length);
+  status = run_kmac(regs, mode, true, message, length, digest, digest_length);
   if (status == HAL_OK) {
-    load_key(region, NULL, NULL, 0);
+    load_key(regs, NULL, NULL, 0);
   }
   return status;
 }

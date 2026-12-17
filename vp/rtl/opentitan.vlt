@@ -3,12 +3,12 @@
 // Warnings emitted by the reused OpenTitan RTL under Verilator 5.048.
 lint_off -rule WIDTHEXPAND -file "*/tlul/rtl/tlul_fifo_sync.sv"
 lint_off -rule WIDTHEXPAND -file "*/uart/rtl/uart_core.sv"
-lint_off -rule WIDTHEXPAND -file "*/uartdpi/uartdpi.sv"
-lint_off -rule WIDTHTRUNC -file "*/uartdpi/uartdpi.sv"
+lint_off -rule WIDTHEXPAND -file "*/vp/rtl/uartdpi.sv"
+lint_off -rule WIDTHTRUNC -file "*/vp/rtl/uartdpi.sv"
 lint_off -rule ALWCOMBORDER -file "*/prim/rtl/prim_leading_one_ppc.sv"
-lint_off -rule UNOPTFLAT -file "*/lowrisc_ibex/rtl/ibex_id_stage.sv"
-lint_off -rule UNOPTFLAT -file "*/lowrisc_ibex/rtl/ibex_controller.sv"
-lint_off -rule UNOPTFLAT -file "*/lowrisc_ibex/rtl/ibex_core.sv"
+lint_off -rule UNOPTFLAT -file "*/ibex/rtl/ibex_id_stage.sv"
+lint_off -rule UNOPTFLAT -file "*/ibex/rtl/ibex_controller.sv"
+lint_off -rule UNOPTFLAT -file "*/ibex/rtl/ibex_core.sv"
 
 // Loop indices are int while the selected noise-source bit is two bits wide.
 lint_off -rule WIDTHEXPAND -file "*/entropy_src/rtl/entropy_src_markov_ht.sv" -match "*Operator EQ expects 32 bits*'rng_bit_sel*"
@@ -20,23 +20,23 @@ lint_off -rule WIDTHEXPAND -file "*/kmac/rtl/kmac_staterdwr.sv" -match "*Operato
 lint_off -rule WIDTHTRUNC -file "*/kmac/rtl/kmac_app.sv" -match "*Operator ASSIGN expects 5 bits*DIV generates 32 bits*"
 
 // Widths in the upstream two-bank flash configuration and generated packages.
-lint_off -rule WIDTHEXPAND -file "*/top_englishbreakfast/ip_autogen/flash_ctrl/rtl/flash_phy_rd_buf_dep.sv" -lines 65
-lint_off -rule WIDTHEXPAND -file "*/top_englishbreakfast/ip_autogen/flash_ctrl/rtl/flash_phy_prog.sv" -lines 153
-lint_off -rule WIDTHEXPAND -file "*/top_englishbreakfast/ip_autogen/flash_ctrl/rtl/flash_phy_prog.sv" -lines 213
-lint_off -rule WIDTHEXPAND -file "*/top_englishbreakfast/ip_autogen/flash_ctrl/rtl/flash_phy_prog.sv" -lines 230
-lint_off -rule WIDTHTRUNC -file "*/top_englishbreakfast/ip_autogen/flash_ctrl/rtl/flash_mp_data_region_sel.sv" -lines 36
-lint_off -rule WIDTHEXPAND -file "*/top_englishbreakfast/ip_autogen/flash_ctrl/rtl/flash_mp_data_region_sel.sv" -lines 39
-lint_off -rule WIDTHEXPAND -file "*/top_englishbreakfast/ip_autogen/flash_ctrl/rtl/flash_phy_core.sv" -lines 249
-lint_off -rule WIDTHEXPAND -file "*/top_englishbreakfast/ip_autogen/flash_ctrl/rtl/flash_phy_core.sv" -lines 429
-lint_off -rule WIDTHTRUNC -file "*/top_englishbreakfast/ip_autogen/flash_ctrl/rtl/flash_ctrl_lcmgr.sv" -lines 743
-lint_off -rule WIDTHEXPAND -file "*/top_englishbreakfast/ip_autogen/flash_ctrl/rtl/flash_ctrl_region_cfg.sv" -lines 97
-lint_off -rule WIDTHEXPAND -file "*/top_englishbreakfast/ip_autogen/flash_ctrl/rtl/flash_ctrl_region_cfg.sv" -lines 98
-lint_off -rule WIDTHTRUNC -file "*/top_englishbreakfast/ip_autogen/flash_ctrl/rtl/flash_ctrl_region_cfg.sv" -lines 110
+lint_off -rule WIDTHEXPAND -file "*/flash_ctrl/rtl/flash_phy_rd_buf_dep.sv" -lines 65
+lint_off -rule WIDTHEXPAND -file "*/flash_ctrl/rtl/flash_phy_prog.sv" -lines 153
+lint_off -rule WIDTHEXPAND -file "*/flash_ctrl/rtl/flash_phy_prog.sv" -lines 213
+lint_off -rule WIDTHEXPAND -file "*/flash_ctrl/rtl/flash_phy_prog.sv" -lines 230
+lint_off -rule WIDTHTRUNC -file "*/flash_ctrl/rtl/flash_mp_data_region_sel.sv" -lines 36
+lint_off -rule WIDTHEXPAND -file "*/flash_ctrl/rtl/flash_mp_data_region_sel.sv" -lines 39
+lint_off -rule WIDTHEXPAND -file "*/flash_ctrl/rtl/flash_phy_core.sv" -lines 249
+lint_off -rule WIDTHEXPAND -file "*/flash_ctrl/rtl/flash_phy_core.sv" -lines 429
+lint_off -rule WIDTHTRUNC -file "*/flash_ctrl/rtl/flash_ctrl_lcmgr.sv" -lines 743
+lint_off -rule WIDTHEXPAND -file "*/flash_ctrl/rtl/flash_ctrl_region_cfg.sv" -lines 97
+lint_off -rule WIDTHEXPAND -file "*/flash_ctrl/rtl/flash_ctrl_region_cfg.sv" -lines 98
+lint_off -rule WIDTHTRUNC -file "*/flash_ctrl/rtl/flash_ctrl_region_cfg.sv" -lines 110
 lint_off -rule MULTIDRIVEN -file "*/ip/prim/rtl/prim_arbiter_fixed.sv" -lines 85
 lint_off -rule MULTIDRIVEN -file "*/ip/prim/rtl/prim_arbiter_fixed.sv" -lines 86
 lint_off -rule MULTIDRIVEN -file "*/ip/prim/rtl/prim_arbiter_fixed.sv" -lines 87
-lint_off -rule SYMRSVDWORD -file "*/top_englishbreakfast/ip_autogen/pwrmgr/rtl/pwrmgr_reg_pkg.sv" -lines 98
-lint_off -rule SYMRSVDWORD -file "*/top_englishbreakfast/ip_autogen/pwrmgr/rtl/pwrmgr_reg_pkg.sv" -lines 160
+lint_off -rule SYMRSVDWORD -file "*/support/rtl/pwrmgr_reg_pkg.sv" -lines 98
+lint_off -rule SYMRSVDWORD -file "*/support/rtl/pwrmgr_reg_pkg.sv" -lines 160
 // Combined forward and return paths of the flash program FIFO TL gate.
 lint_off -rule UNOPTFLAT -file "*/tlul/rtl/tlul_lc_gate.sv" -match "*u_prog_tl_gate.tl_h2d_int*"
 

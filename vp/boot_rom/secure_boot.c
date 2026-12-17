@@ -1,42 +1,21 @@
 #include "secure_boot.h"
 
 #include <stddef.h>
+#include <stdint.h>
 
 #include "boot_key.h"
 #include "cccd.h"
-#include "hw/top/csrng_regs.h"
-#include "hw/top/entropy_src_regs.h"
-#include "hw/top/flash_ctrl_regs.h"
-#include "hw/top/hmac_regs.h"
-#include "hw/top/uart_regs.h"
-#include "sw/device/lib/base/multibits.h"
-
-#define REG32(base, offset) (*(volatile uint32_t *)((base) + (offset)))
-#define BIT32(bit) (UINT32_C(1) << (bit))
-#define FIELD(value, shift, mask, data) \
-  (((value) & ~((uint32_t)(mask) << (shift))) | ((uint32_t)(data) << (shift)))
 
 enum {
-  kScalarWords = 8,
-  kCsrngBlockWords = 4,
-  kCsrngInstantiate = 1,
-  kCsrngGenerate = 3,
-  kCsrngUninstantiate = 5,
+  kScalarWords = 8u,
+  kCsrngBlockWords = 4u,
+  kCsrngInstantiate = 1u,
+  kCsrngGenerate = 3u,
+  kCsrngUninstantiate = 5u,
   kManifestOffset = CCCD_FLASH_SIZE - CCCD_FLASH_PAGE_SIZE,
-  kManifestMagic = 0x44434343,  // "CCCD" as a little-endian word.
-  kManifestVersion = 1,
-  kPollLimit = 200000,
-
-  // 32-bit CIOS 256-bit Montgomery multiplier registers (0x200..0x29F).
-  kMulCtrl = 0x200,
-  kMulStatus = 0x204,
-  kMulN0Prime = 0x208,
-  kMulABase = 0x220,
-  kMulBBase = 0x240,
-  kMulNBase = 0x260,
-  kMulResBase = 0x280,
-  kMulStartBit = 1u << 0,
-  kMulReadyBit = 1u << 0,
+  kManifestMagic = 0x44434343u,  // "CCCD" as a little-endian word.
+  kManifestVersion = 1u,
+  kPollLimit = 200000u,
   kMulPollLimit = 10000u,
 };
 
@@ -49,9 +28,9 @@ typedef struct {
   uint32_t s[kScalarWords];
 } manifest_t;
 
-_Static_assert(__builtin_offsetof(manifest_t, r) == 16 && sizeof(manifest_t) == 80,
+_Static_assert(__builtin_offsetof(manifest_t, r) == 16u && sizeof(manifest_t) == 80u,
                "Manifest layout must match sign_fw.py");
-_Static_assert(CCCD_FLASH_SIZE / CCCD_FLASH_PAGE_SIZE <= FLASH_CTRL_MP_REGION_0_SIZE_0_MASK,
+_Static_assert(CCCD_FLASH_SIZE / CCCD_FLASH_PAGE_SIZE <= FLASH_CTRL_MP_REGION_SIZE_MASK,
                "Flash region zero must cover the entire flash");
 
 // NIST P-256 domain parameters in little-endian 32-bit word order (word 0 = LSW).
@@ -97,11 +76,10 @@ static const uint32_t kP256Gy[8] = {
 };
 static const uint32_t kOne[8] = {1u, 0u, 0u, 0u, 0u, 0u, 0u, 0u};
 
-static bool wait_bits(volatile const uint32_t *reg, uint32_t mask, uint32_t value,
-                      uint32_t errors) {
+static bool wait_bits(__I uint32_t *reg, uint32_t mask, uint32_t value, uint32_t errors) {
   for (unsigned i = 0; i < kPollLimit; ++i) {
     const uint32_t state = *reg;
-    if ((state & errors) != 0) {
+    if ((state & errors) != 0u) {
       return false;
     }
     if ((state & mask) == value) {
@@ -112,120 +90,118 @@ static bool wait_bits(volatile const uint32_t *reg, uint32_t mask, uint32_t valu
 }
 
 static void random_jitter(uint32_t seed) {
-  uint32_t delay = seed & 0xffu;
+  uint32_t delay = seed & 0xFFu;
   while (delay-- != 0u) {
     __asm__ volatile("nop");
   }
 }
 
 static void boot_log(const char *message) {
-  const uint32_t nco = ((uint64_t)CCCD_UART_BAUD << 20) / CCCD_CLOCK_HZ;
-  REG32(CCCD_UART0_BASE, UART_CTRL_REG_OFFSET) =
-      (nco << UART_CTRL_NCO_OFFSET) | BIT32(UART_CTRL_TX_BIT);
+  const uint32_t nco =
+      (uint32_t)((((uint64_t)CCCD_UART_BAUD << 20) / CCCD_CLOCK_HZ) & UART_CTRL_NCO_MASK);
+  UART0->CTRL = CCCD_FIELD_PREP(UART_CTRL_NCO_MASK, UART_CTRL_NCO_POS, nco) | UART_CTRL_TX;
   while (*message != '\0') {
-    if (!wait_bits(&REG32(CCCD_UART0_BASE, UART_STATUS_REG_OFFSET),
-                   BIT32(UART_STATUS_TXFULL_BIT), 0, 0)) {
+    if (!wait_bits(&UART0->STATUS, UART_STATUS_TXFULL, 0u, 0u)) {
       return;
     }
-    REG32(CCCD_UART0_BASE, UART_WDATA_REG_OFFSET) = (uint8_t)*message++;
+    UART0->WDATA = (uint8_t)*message++;
   }
-  const uint32_t idle = BIT32(UART_STATUS_TXIDLE_BIT);
-  wait_bits(&REG32(CCCD_UART0_BASE, UART_STATUS_REG_OFFSET), idle, idle, 0);
+  wait_bits(&UART0->STATUS, UART_STATUS_TXIDLE, UART_STATUS_TXIDLE, 0u);
 }
 
 static bool lock_flash(void) {
   // The first region has priority. Leave program/erase disabled and lock it
   // over all pages, including the manifest. Bank erase has a separate lock.
-  const uint32_t bounds =
-      (CCCD_FLASH_SIZE / CCCD_FLASH_PAGE_SIZE) << FLASH_CTRL_MP_REGION_0_SIZE_0_OFFSET;
-  const uint32_t config = (FLASH_CTRL_MP_REGION_CFG_0_REG_RESVAL &
-      ~((FLASH_CTRL_MP_REGION_CFG_0_EN_0_MASK << FLASH_CTRL_MP_REGION_CFG_0_EN_0_OFFSET) |
-        (FLASH_CTRL_MP_REGION_CFG_0_RD_EN_0_MASK << FLASH_CTRL_MP_REGION_CFG_0_RD_EN_0_OFFSET))) |
-      (kMultiBitBool4True << FLASH_CTRL_MP_REGION_CFG_0_EN_0_OFFSET) |
-      (kMultiBitBool4True << FLASH_CTRL_MP_REGION_CFG_0_RD_EN_0_OFFSET);
-  REG32(CCCD_FLASH_CTRL_BASE, FLASH_CTRL_MP_REGION_0_REG_OFFSET) = bounds;
-  REG32(CCCD_FLASH_CTRL_BASE, FLASH_CTRL_MP_REGION_CFG_0_REG_OFFSET) = config;
-  REG32(CCCD_FLASH_CTRL_BASE, FLASH_CTRL_REGION_CFG_REGWEN_0_REG_OFFSET) = 0;
-  REG32(CCCD_FLASH_CTRL_BASE, FLASH_CTRL_BANK_CFG_REGWEN_REG_OFFSET) = 0;
-  return REG32(CCCD_FLASH_CTRL_BASE, FLASH_CTRL_MP_REGION_0_REG_OFFSET) == bounds &&
-         REG32(CCCD_FLASH_CTRL_BASE, FLASH_CTRL_MP_REGION_CFG_0_REG_OFFSET) == config &&
-         REG32(CCCD_FLASH_CTRL_BASE, FLASH_CTRL_REGION_CFG_REGWEN_0_REG_OFFSET) == 0 &&
-         REG32(CCCD_FLASH_CTRL_BASE, FLASH_CTRL_BANK_CFG_REGWEN_REG_OFFSET) == 0 &&
-         REG32(CCCD_FLASH_CTRL_BASE, FLASH_CTRL_MP_BANK_CFG_SHADOWED_REG_OFFSET) == 0;
+  const uint32_t bounds = CCCD_FIELD_PREP(FLASH_CTRL_MP_REGION_SIZE_MASK,
+                                          FLASH_CTRL_MP_REGION_SIZE_POS,
+                                          CCCD_FLASH_SIZE / CCCD_FLASH_PAGE_SIZE);
+  uint32_t config = FLASH_CTRL_MP_REGION_CFG_RESVAL;
+  config = CCCD_FIELD_SET(config, FLASH_CTRL_MP_REGION_CFG_EN_MASK,
+                          FLASH_CTRL_MP_REGION_CFG_EN_POS, CCCD_MUBI4_TRUE);
+  config = CCCD_FIELD_SET(config, FLASH_CTRL_MP_REGION_CFG_RD_EN_MASK,
+                          FLASH_CTRL_MP_REGION_CFG_RD_EN_POS, CCCD_MUBI4_TRUE);
+
+  FLASH_CTRL->MP_REGION[0] = bounds;
+  FLASH_CTRL->MP_REGION_CFG[0] = config;
+  FLASH_CTRL->REGION_CFG_REGWEN[0] = 0u;
+  FLASH_CTRL->BANK_CFG_REGWEN = 0u;
+  return FLASH_CTRL->MP_REGION[0] == bounds &&
+         FLASH_CTRL->MP_REGION_CFG[0] == config &&
+         FLASH_CTRL->REGION_CFG_REGWEN[0] == 0u &&
+         FLASH_CTRL->BANK_CFG_REGWEN == 0u &&
+         FLASH_CTRL->MP_BANK_CFG_SHADOWED == 0u;
 }
 
 static bool hash_image(const volatile uint8_t *header, uint32_t size, uint32_t digest[8]) {
-  const uint32_t idle = BIT32(HMAC_STATUS_HMAC_IDLE_BIT);
-  if (!wait_bits(&REG32(CCCD_HMAC_BASE, HMAC_STATUS_REG_OFFSET), idle, idle, 0)) {
+  if (!wait_bits(&HMAC->STATUS, HMAC_STATUS_HMAC_IDLE, HMAC_STATUS_HMAC_IDLE, 0u)) {
     return false;
   }
-  const uint32_t done = BIT32(HMAC_INTR_STATE_HMAC_DONE_BIT);
-  const uint32_t error = BIT32(HMAC_INTR_STATE_HMAC_ERR_BIT);
-  REG32(CCCD_HMAC_BASE, HMAC_INTR_STATE_REG_OFFSET) = done | error;
-  REG32(CCCD_HMAC_BASE, HMAC_CFG_REG_OFFSET) =
-      FIELD(HMAC_CFG_REG_RESVAL, HMAC_CFG_DIGEST_SIZE_OFFSET, HMAC_CFG_DIGEST_SIZE_MASK,
-            HMAC_CFG_DIGEST_SIZE_VALUE_SHA2_256) | BIT32(HMAC_CFG_SHA_EN_BIT);
-  REG32(CCCD_HMAC_BASE, HMAC_CMD_REG_OFFSET) = BIT32(HMAC_CMD_HASH_START_BIT);
-  volatile uint8_t *const fifo = (volatile uint8_t *)(CCCD_HMAC_BASE + HMAC_MSG_FIFO_REG_OFFSET);
-  const volatile uint8_t *const firmware = (const volatile uint8_t *)CCCD_FLASH_BASE;
+  HMAC->INTR_STATE = HMAC_INTR_HMAC_DONE | HMAC_INTR_HMAC_ERR;
+  HMAC->CFG = CCCD_FIELD_SET(HMAC_CFG_RESVAL, HMAC_CFG_DIGEST_SIZE_MASK,
+                             HMAC_CFG_DIGEST_SIZE_POS, HMAC_CFG_DIGEST_SIZE_SHA2_256) |
+              HMAC_CFG_SHA_EN;
+  HMAC->CMD = HMAC_CMD_HASH_START;
+
+  const volatile uint8_t *const firmware = (const volatile uint8_t *)(uintptr_t)CCCD_FLASH_BASE;
   for (uint32_t i = 0; i < size; ++i) {
-    *fifo = firmware[i];
+    HMAC->MSG_FIFO_BYTE[0] = firmware[i];
   }
   for (unsigned i = 0; i < __builtin_offsetof(manifest_t, r); ++i) {
-    *fifo = header[i];
+    HMAC->MSG_FIFO_BYTE[0] = header[i];
   }
-  REG32(CCCD_HMAC_BASE, HMAC_CMD_REG_OFFSET) = BIT32(HMAC_CMD_HASH_PROCESS_BIT);
-  if (!wait_bits(&REG32(CCCD_HMAC_BASE, HMAC_INTR_STATE_REG_OFFSET), done, done, error)) {
+
+  HMAC->CMD = HMAC_CMD_HASH_PROCESS;
+  if (!wait_bits(&HMAC->INTR_STATE, HMAC_INTR_HMAC_DONE, HMAC_INTR_HMAC_DONE,
+                 HMAC_INTR_HMAC_ERR)) {
     return false;
   }
   // SHA outputs most-significant word first; ECDSA/Montgomery uses low word first.
   for (unsigned i = 0; i < kScalarWords; ++i) {
-    digest[i] = REG32(CCCD_HMAC_BASE, HMAC_DIGEST_0_REG_OFFSET + 4 * (kScalarWords - 1 - i));
+    digest[i] = HMAC->DIGEST[kScalarWords - 1u - i];
   }
-  REG32(CCCD_HMAC_BASE, HMAC_INTR_STATE_REG_OFFSET) = done;
-  REG32(CCCD_HMAC_BASE, HMAC_CFG_REG_OFFSET) = HMAC_CFG_REG_RESVAL;
+  HMAC->INTR_STATE = HMAC_INTR_HMAC_DONE;
+  HMAC->CFG = HMAC_CFG_RESVAL;
   return true;
 }
 
 static uint32_t csrng_command(uint32_t op, uint32_t generate_blocks) {
-  return (generate_blocks << 12) | ((uint32_t)kMultiBitBool4False << 8) | op;
+  return (generate_blocks << 12) | (CCCD_MUBI4_FALSE << 8) | op;
 }
 
 static bool csrng_submit(uint32_t command) {
-  const uint32_t ready = BIT32(CSRNG_SW_CMD_STS_CMD_RDY_BIT);
-  if (!wait_bits(&REG32(CCCD_CSRNG_BASE, CSRNG_SW_CMD_STS_REG_OFFSET), ready, ready, 0)) {
+  if (!wait_bits(&CSRNG->SW_CMD_STS, CSRNG_SW_CMD_STS_CMD_RDY, CSRNG_SW_CMD_STS_CMD_RDY, 0u)) {
     return false;
   }
-  REG32(CCCD_CSRNG_BASE, CSRNG_CMD_REQ_REG_OFFSET) = command;
+  CSRNG->CMD_REQ = command;
   return true;
 }
 
 static bool csrng_complete(void) {
-  const uint32_t ack = BIT32(CSRNG_SW_CMD_STS_CMD_ACK_BIT);
-  const uint32_t error = CSRNG_SW_CMD_STS_CMD_STS_MASK << CSRNG_SW_CMD_STS_CMD_STS_OFFSET;
-  return wait_bits(&REG32(CCCD_CSRNG_BASE, CSRNG_SW_CMD_STS_REG_OFFSET), ack, ack, error);
+  const uint32_t error = CSRNG_SW_CMD_STS_CMD_STS_MASK << CSRNG_SW_CMD_STS_CMD_STS_POS;
+  return wait_bits(&CSRNG->SW_CMD_STS, CSRNG_SW_CMD_STS_CMD_ACK, CSRNG_SW_CMD_STS_CMD_ACK, error);
 }
 
 static bool csrng_generate_words(uint32_t words[12]) {
-  REG32(CCCD_ENTROPY_SRC_BASE, ENTROPY_SRC_CONF_REG_OFFSET) =
-      FIELD(ENTROPY_SRC_CONF_REG_RESVAL, ENTROPY_SRC_CONF_FIPS_ENABLE_OFFSET,
-            ENTROPY_SRC_CONF_FIPS_ENABLE_MASK, kMultiBitBool4True);
-  REG32(CCCD_ENTROPY_SRC_BASE, ENTROPY_SRC_MODULE_ENABLE_REG_OFFSET) = kMultiBitBool4True;
+  ENTROPY_SRC->CONF = CCCD_FIELD_SET(ENTROPY_SRC_CONF_RESVAL,
+                                     ENTROPY_SRC_CONF_FIPS_ENABLE_MASK,
+                                     ENTROPY_SRC_CONF_FIPS_ENABLE_POS,
+                                     CCCD_MUBI4_TRUE);
+  ENTROPY_SRC->MODULE_ENABLE = CCCD_MUBI4_TRUE;
 
-  if (REG32(CCCD_CSRNG_BASE, CSRNG_REGWEN_REG_OFFSET) == 0) {
+  if (CSRNG->REGWEN == 0u) {
     return false;
   }
-  uint32_t ctrl = FIELD(CSRNG_CTRL_REG_RESVAL, CSRNG_CTRL_ENABLE_OFFSET,
-                        CSRNG_CTRL_ENABLE_MASK, kMultiBitBool4True);
-  ctrl = FIELD(ctrl, CSRNG_CTRL_SW_APP_ENABLE_OFFSET,
-               CSRNG_CTRL_SW_APP_ENABLE_MASK, kMultiBitBool4True);
-  REG32(CCCD_CSRNG_BASE, CSRNG_CTRL_REG_OFFSET) = ctrl;
+  uint32_t ctrl = CCCD_FIELD_SET(CSRNG_CTRL_RESVAL, CSRNG_CTRL_ENABLE_MASK,
+                                 CSRNG_CTRL_ENABLE_POS, CCCD_MUBI4_TRUE);
+  ctrl = CCCD_FIELD_SET(ctrl, CSRNG_CTRL_SW_APP_ENABLE_MASK,
+                        CSRNG_CTRL_SW_APP_ENABLE_POS, CCCD_MUBI4_TRUE);
+  CSRNG->CTRL = ctrl;
 
-  if (!csrng_submit(csrng_command(kCsrngInstantiate, 0)) || !csrng_complete()) {
+  if (!csrng_submit(csrng_command(kCsrngInstantiate, 0u)) || !csrng_complete()) {
     return false;
   }
 
-  const uint32_t blocks = 3;  // 3 * 4 = 12 words (8 for Jacobian lambda + jitter seeds).
+  const uint32_t blocks = 3u;  // 3 * 4 = 12 words (8 for Jacobian lambda + jitter seeds).
   if (!csrng_submit(csrng_command(kCsrngGenerate, blocks))) {
     return false;
   }
@@ -233,14 +209,13 @@ static bool csrng_generate_words(uint32_t words[12]) {
   for (unsigned blk = 0; blk < blocks; ++blk) {
     bool ready = false;
     for (unsigned i = 0; i < kPollLimit; ++i) {
-      const uint32_t cmd_sts = REG32(CCCD_CSRNG_BASE, CSRNG_SW_CMD_STS_REG_OFFSET);
-      if ((cmd_sts & BIT32(CSRNG_SW_CMD_STS_CMD_ACK_BIT)) != 0 &&
-          ((cmd_sts >> CSRNG_SW_CMD_STS_CMD_STS_OFFSET) & CSRNG_SW_CMD_STS_CMD_STS_MASK) !=
-              CSRNG_SW_CMD_STS_CMD_STS_VALUE_SUCCESS) {
+      const uint32_t cmd_sts = CSRNG->SW_CMD_STS;
+      if ((cmd_sts & CSRNG_SW_CMD_STS_CMD_ACK) != 0u &&
+          CCCD_FIELD_GET(cmd_sts, CSRNG_SW_CMD_STS_CMD_STS_MASK,
+                         CSRNG_SW_CMD_STS_CMD_STS_POS) != CSRNG_SW_CMD_STS_CMD_STS_SUCCESS) {
         return false;
       }
-      if ((REG32(CCCD_CSRNG_BASE, CSRNG_GENBITS_VLD_REG_OFFSET) &
-           BIT32(CSRNG_GENBITS_VLD_GENBITS_VLD_BIT)) != 0) {
+      if ((CSRNG->GENBITS_VLD & CSRNG_GENBITS_VLD_GENBITS_VLD) != 0u) {
         ready = true;
         break;
       }
@@ -249,49 +224,48 @@ static bool csrng_generate_words(uint32_t words[12]) {
       return false;
     }
     for (unsigned w = 0; w < kCsrngBlockWords; ++w) {
-      words[blk * kCsrngBlockWords + w] = REG32(CCCD_CSRNG_BASE, CSRNG_GENBITS_REG_OFFSET);
+      words[blk * kCsrngBlockWords + w] = CSRNG->GENBITS;
     }
   }
 
   if (!csrng_complete()) {
     return false;
   }
-  const bool ok = csrng_submit(csrng_command(kCsrngUninstantiate, 0)) && csrng_complete();
+  const bool ok = csrng_submit(csrng_command(kCsrngUninstantiate, 0u)) && csrng_complete();
   // Return CSRNG and entropy_src to disabled reset state so firmware can
   // cleanly re-initialize them with its own configuration (e.g. EDN/AES).
-  REG32(CCCD_CSRNG_BASE, CSRNG_CTRL_REG_OFFSET) = CSRNG_CTRL_REG_RESVAL;
-  REG32(CCCD_ENTROPY_SRC_BASE, ENTROPY_SRC_MODULE_ENABLE_REG_OFFSET) =
-      ENTROPY_SRC_MODULE_ENABLE_REG_RESVAL;
-  REG32(CCCD_ENTROPY_SRC_BASE, ENTROPY_SRC_CONF_REG_OFFSET) = ENTROPY_SRC_CONF_REG_RESVAL;
+  CSRNG->CTRL = CSRNG_CTRL_RESVAL;
+  ENTROPY_SRC->MODULE_ENABLE = ENTROPY_SRC_MODULE_ENABLE_RESVAL;
+  ENTROPY_SRC->CONF = ENTROPY_SRC_CONF_RESVAL;
   return ok;
 }
 
 static void u256_copy(uint32_t dst[8], const uint32_t src[8]) {
-  for (size_t i = 0; i < 8; ++i) {
+  for (size_t i = 0; i < 8u; ++i) {
     dst[i] = src[i];
   }
 }
 
 static bool u256_is_zero(const uint32_t a[8]) {
-  uint32_t acc = 0;
-  for (size_t i = 0; i < 8; ++i) {
+  uint32_t acc = 0u;
+  for (size_t i = 0; i < 8u; ++i) {
     acc |= a[i];
   }
-  return acc == 0;
+  return acc == 0u;
 }
 
 static bool u256_equal(const uint32_t a[8], const uint32_t b[8]) {
-  uint32_t diff = 0;
-  for (size_t i = 0; i < 8; ++i) {
+  uint32_t diff = 0u;
+  for (size_t i = 0; i < 8u; ++i) {
     diff |= a[i] ^ b[i];
   }
-  return diff == 0;
+  return diff == 0u;
 }
 
 static bool u256_gte(const uint32_t a[8], const uint32_t b[8]) {
-  for (size_t i = 8; i > 0; --i) {
-    if (a[i - 1] != b[i - 1]) {
-      return a[i - 1] > b[i - 1];
+  for (size_t i = 8u; i > 0u; --i) {
+    if (a[i - 1u] != b[i - 1u]) {
+      return a[i - 1u] > b[i - 1u];
     }
   }
   return true;
@@ -299,21 +273,21 @@ static bool u256_gte(const uint32_t a[8], const uint32_t b[8]) {
 
 static void mod_add(uint32_t out[8], const uint32_t a[8], const uint32_t b[8],
                     const uint32_t mod[8]) {
-  uint32_t carry = 0;
-  for (size_t i = 0; i < 8; ++i) {
+  uint32_t carry = 0u;
+  for (size_t i = 0; i < 8u; ++i) {
     const uint32_t ai = a[i];
     const uint32_t s1 = ai + b[i];
     const uint32_t s2 = s1 + carry;
-    carry = (s1 < ai) + (s2 < s1);
+    carry = (uint32_t)(s1 < ai) + (uint32_t)(s2 < s1);
     out[i] = s2;
   }
-  if (carry != 0 || u256_gte(out, mod)) {
-    uint32_t borrow = 0;
-    for (size_t i = 0; i < 8; ++i) {
+  if (carry != 0u || u256_gte(out, mod)) {
+    uint32_t borrow = 0u;
+    for (size_t i = 0; i < 8u; ++i) {
       const uint32_t oi = out[i];
       const uint32_t d1 = oi - mod[i];
       const uint32_t d2 = d1 - borrow;
-      borrow = (oi < mod[i]) + (d1 < borrow);
+      borrow = (uint32_t)(oi < mod[i]) + (uint32_t)(d1 < borrow);
       out[i] = d2;
     }
   }
@@ -321,21 +295,21 @@ static void mod_add(uint32_t out[8], const uint32_t a[8], const uint32_t b[8],
 
 static void mod_sub(uint32_t out[8], const uint32_t a[8], const uint32_t b[8],
                     const uint32_t mod[8]) {
-  uint32_t borrow = 0;
-  for (size_t i = 0; i < 8; ++i) {
+  uint32_t borrow = 0u;
+  for (size_t i = 0; i < 8u; ++i) {
     const uint32_t ai = a[i];
     const uint32_t d1 = ai - b[i];
     const uint32_t d2 = d1 - borrow;
-    borrow = (ai < b[i]) + (d1 < borrow);
+    borrow = (uint32_t)(ai < b[i]) + (uint32_t)(d1 < borrow);
     out[i] = d2;
   }
-  if (borrow != 0) {
-    uint32_t carry = 0;
-    for (size_t i = 0; i < 8; ++i) {
+  if (borrow != 0u) {
+    uint32_t carry = 0u;
+    for (size_t i = 0; i < 8u; ++i) {
       const uint32_t oi = out[i];
       const uint32_t s1 = oi + mod[i];
       const uint32_t s2 = s1 + carry;
-      carry = (s1 < oi) + (s2 < s1);
+      carry = (uint32_t)(s1 < oi) + (uint32_t)(s2 < s1);
       out[i] = s2;
     }
   }
@@ -351,7 +325,7 @@ static uint32_t compute_n0_prime(uint32_t n0) {
 
 static bool mont_wait_ready(void) {
   for (uint32_t i = 0; i < kMulPollLimit; ++i) {
-    if ((REG32(CCCD_MONT_BASE, kMulStatus) & kMulReadyBit) != 0) {
+    if ((MONT->MUL_STATUS & MONT_MUL_STATUS_READY) != 0u) {
       return true;
     }
   }
@@ -362,34 +336,27 @@ static bool mont_set_modulus(const uint32_t mod[8]) {
   if (!mont_wait_ready()) {
     return false;
   }
-  REG32(CCCD_MONT_BASE, kMulN0Prime) = compute_n0_prime(mod[0]);
-  volatile uint32_t *const reg_n = (volatile uint32_t *)(CCCD_MONT_BASE + kMulNBase);
-  for (size_t i = 0; i < 8; ++i) {
-    reg_n[i] = mod[i];
+  MONT->MUL_N0_PRIME = compute_n0_prime(mod[0]);
+  for (size_t i = 0; i < 8u; ++i) {
+    MONT->MUL_N[i] = mod[i];
   }
   return true;
 }
 
 static bool mont_mul256(const uint32_t a[8], const uint32_t b[8], uint32_t res[8]) {
-  volatile uint32_t *const status_reg = (volatile uint32_t *)(CCCD_MONT_BASE + kMulStatus);
-  volatile uint32_t *const ctrl_reg = (volatile uint32_t *)(CCCD_MONT_BASE + kMulCtrl);
-  volatile uint32_t *const reg_a = (volatile uint32_t *)(CCCD_MONT_BASE + kMulABase);
-  volatile uint32_t *const reg_b = (volatile uint32_t *)(CCCD_MONT_BASE + kMulBBase);
-  volatile uint32_t *const reg_res = (volatile uint32_t *)(CCCD_MONT_BASE + kMulResBase);
-
-  if ((*status_reg & kMulReadyBit) == 0 && !mont_wait_ready()) {
+  if ((MONT->MUL_STATUS & MONT_MUL_STATUS_READY) == 0u && !mont_wait_ready()) {
     return false;
   }
-  for (size_t i = 0; i < 8; ++i) {
-    reg_a[i] = a[i];
-    reg_b[i] = b[i];
+  for (size_t i = 0; i < 8u; ++i) {
+    MONT->MUL_A[i] = a[i];
+    MONT->MUL_B[i] = b[i];
   }
-  *ctrl_reg = kMulStartBit;
+  MONT->MUL_CTRL = MONT_MUL_CTRL_START;
   if (!mont_wait_ready()) {
     return false;
   }
-  for (size_t i = 0; i < 8; ++i) {
-    res[i] = reg_res[i];
+  for (size_t i = 0; i < 8u; ++i) {
+    res[i] = MONT->MUL_RES[i];
   }
   return true;
 }
@@ -408,19 +375,19 @@ static bool mont_sq_n(const uint32_t in[8], unsigned count, uint32_t out[8]) {
 static bool p256_inv_mod_p(const uint32_t z[8], uint32_t out[8]) {
   uint32_t t2[8], t4[8], t6[8], t8[8], t14[8], t16[8], t30[8], t32[8], acc[8];
 
-  if (!mont_sq_n(z, 1, t2) || !mont_mul256(t2, z, t2)) return false;
-  if (!mont_sq_n(t2, 2, t4) || !mont_mul256(t4, t2, t4)) return false;
-  if (!mont_sq_n(t4, 4, t8) || !mont_mul256(t8, t4, t8)) return false;
-  if (!mont_sq_n(t8, 8, t16) || !mont_mul256(t16, t8, t16)) return false;
-  if (!mont_sq_n(t16, 16, t32) || !mont_mul256(t32, t16, t32)) return false;
-  if (!mont_sq_n(t32, 32, acc) || !mont_mul256(acc, z, acc)) return false;
-  if (!mont_sq_n(acc, 128, acc) || !mont_mul256(acc, t32, acc)) return false;
-  if (!mont_sq_n(acc, 32, acc) || !mont_mul256(acc, t32, acc)) return false;
-  if (!mont_sq_n(t4, 2, t6) || !mont_mul256(t6, t2, t6)) return false;
-  if (!mont_sq_n(t8, 6, t14) || !mont_mul256(t14, t6, t14)) return false;
-  if (!mont_sq_n(t16, 14, t30) || !mont_mul256(t30, t14, t30)) return false;
-  if (!mont_sq_n(acc, 30, acc) || !mont_mul256(acc, t30, acc)) return false;
-  if (!mont_sq_n(acc, 2, acc)) return false;
+  if (!mont_sq_n(z, 1u, t2) || !mont_mul256(t2, z, t2)) return false;
+  if (!mont_sq_n(t2, 2u, t4) || !mont_mul256(t4, t2, t4)) return false;
+  if (!mont_sq_n(t4, 4u, t8) || !mont_mul256(t8, t4, t8)) return false;
+  if (!mont_sq_n(t8, 8u, t16) || !mont_mul256(t16, t8, t16)) return false;
+  if (!mont_sq_n(t16, 16u, t32) || !mont_mul256(t32, t16, t32)) return false;
+  if (!mont_sq_n(t32, 32u, acc) || !mont_mul256(acc, z, acc)) return false;
+  if (!mont_sq_n(acc, 128u, acc) || !mont_mul256(acc, t32, acc)) return false;
+  if (!mont_sq_n(acc, 32u, acc) || !mont_mul256(acc, t32, acc)) return false;
+  if (!mont_sq_n(t4, 2u, t6) || !mont_mul256(t6, t2, t6)) return false;
+  if (!mont_sq_n(t8, 6u, t14) || !mont_mul256(t14, t6, t14)) return false;
+  if (!mont_sq_n(t16, 14u, t30) || !mont_mul256(t30, t14, t30)) return false;
+  if (!mont_sq_n(acc, 30u, acc) || !mont_mul256(acc, t30, acc)) return false;
+  if (!mont_sq_n(acc, 2u, acc)) return false;
   return mont_mul256(acc, z, out);
 }
 
@@ -432,7 +399,7 @@ static bool mont_pow(const uint32_t base_mont[8], const uint32_t exp[8],
     if (!mont_mul256(acc, acc, acc)) {
       return false;
     }
-    if (((exp[bit >> 5] >> (bit & 31)) & 1u) != 0) {
+    if (((exp[(unsigned)bit >> 5] >> ((unsigned)bit & 31u)) & 1u) != 0u) {
       if (!mont_mul256(acc, base_mont, acc)) {
         return false;
       }
@@ -622,7 +589,7 @@ static bool point_add_jac(const JacPoint *p1, const JacPoint *p2, JacPoint *out)
 static bool verify_signature(const volatile manifest_t *manifest, const uint32_t digest[8],
                              const uint32_t rand_words[12]) {
   uint32_t sig_r[8], sig_s[8];
-  for (size_t i = 0; i < 8; ++i) {
+  for (size_t i = 0; i < 8u; ++i) {
     sig_r[i] = manifest->r[i];
     sig_s[i] = manifest->s[i];
   }
@@ -709,8 +676,8 @@ static bool verify_signature(const volatile manifest_t *manifest, const uint32_t
   bool randomized = false;
   for (int bit = 255; bit >= 0; --bit) {
     if (!point_double(&acc, &acc)) return false;
-    const unsigned b1 = (u1[bit >> 5] >> (bit & 31)) & 1u;
-    const unsigned b2 = (u2[bit >> 5] >> (bit & 31)) & 1u;
+    const unsigned b1 = (u1[(unsigned)bit >> 5] >> ((unsigned)bit & 31u)) & 1u;
+    const unsigned b2 = (u2[(unsigned)bit >> 5] >> ((unsigned)bit & 31u)) & 1u;
     const unsigned sel = (b1 << 1) | b2;
     if (sel == 1u) {
       if (!point_add_mixed(&acc, qx_m, qy_m, &acc)) return false;
@@ -746,9 +713,9 @@ static bool verify_signature(const volatile manifest_t *manifest, const uint32_t
 }
 
 static bool restrict_execution(uint32_t image_bytes) {
-  const uintptr_t first = CCCD_FLASH_BASE >> 2;
-  const uintptr_t last = (CCCD_FLASH_BASE + image_bytes) >> 2;
-  const uintptr_t flash_end = (CCCD_FLASH_BASE + CCCD_FLASH_SIZE) >> 2;
+  const uintptr_t first = (uintptr_t)CCCD_FLASH_BASE >> 2;
+  const uintptr_t last = (uintptr_t)(CCCD_FLASH_BASE + image_bytes) >> 2;
+  const uintptr_t flash_end = (uintptr_t)(CCCD_FLASH_BASE + CCCD_FLASH_SIZE) >> 2;
   // Locked TOR entries permit RX for the authenticated image and R for the
   // remainder of the flash. Locked entries also apply in machine mode.
   const uint32_t config = (0x8du << 8) | (0x89u << 16);
@@ -763,7 +730,8 @@ static bool restrict_execution(uint32_t image_bytes) {
 }
 
 bool secure_boot_verify(void) {
-  const volatile manifest_t *manifest = (const volatile manifest_t *)(CCCD_FLASH_BASE + kManifestOffset);
+  const volatile manifest_t *manifest =
+      (const volatile manifest_t *)(uintptr_t)(CCCD_FLASH_BASE + kManifestOffset);
   uint32_t digest[kScalarWords];
   uint32_t rand_words[12];
   bool valid = lock_flash();
@@ -772,7 +740,7 @@ bool secure_boot_verify(void) {
     valid = manifest->magic == kManifestMagic && manifest->format == kManifestVersion &&
             manifest->entry_offset == CCCD_FLASH_ENTRY - CCCD_FLASH_BASE &&
             size >= manifest->entry_offset + sizeof(uint32_t) && size <= kManifestOffset &&
-            size % sizeof(uint32_t) == 0 &&
+            size % sizeof(uint32_t) == 0u &&
             hash_image((const volatile uint8_t *)manifest, size, digest) &&
             csrng_generate_words(rand_words);
     if (valid) {

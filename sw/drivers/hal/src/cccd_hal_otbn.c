@@ -1,32 +1,23 @@
 #include "cccd_hal_otbn.h"
 
 #include "cccd_hal_internal.h"
-#include "hw/top/otbn_regs.h"
 
-// OpenTitan otbn_pkg encodings for the command and status registers.
-enum {
-  kOtbnCmdExecute = 0xd8,
-  kOtbnStatusIdle = 0x00,
-  kOtbnStatusLocked = 0xff,
-};
-
-static HAL_StatusTypeDef wait_idle(mmio_region_t regs) {
+static HAL_StatusTypeDef wait_idle(const OTBN_TypeDef *regs) {
   for (unsigned i = 0; i < kHalPollLimit; ++i) {
-    const uint32_t status = mmio_region_read32(regs, OTBN_STATUS_REG_OFFSET);
-    if (status == kOtbnStatusIdle) {
+    const uint32_t status = regs->STATUS;
+    if (status == OTBN_STATUS_IDLE) {
       return HAL_OK;
     }
-    if (status == kOtbnStatusLocked) {
+    if (status == OTBN_STATUS_LOCKED) {
       return HAL_ERROR;
     }
   }
   return HAL_TIMEOUT;
 }
 
-static void write_words(mmio_region_t regs, ptrdiff_t offset, const uint32_t *words,
-                        size_t word_count) {
+static void write_words(__IO uint32_t *dst, const uint32_t *words, size_t word_count) {
   for (size_t i = 0; i < word_count; ++i) {
-    mmio_region_write32(regs, offset + i * sizeof(uint32_t), words[i]);
+    dst[i] = words[i];
   }
 }
 
@@ -37,13 +28,13 @@ HAL_StatusTypeDef HAL_OTBN_Load(const OTBN_HandleTypeDef *otbn, const uint32_t *
       (dmem == NULL && dmem_words != 0)) {
     return HAL_ERROR;
   }
-  const mmio_region_t regs = mmio_region_from_addr(otbn->Instance);
+  OTBN_TypeDef *const regs = (OTBN_TypeDef *)otbn->Instance;
   const HAL_StatusTypeDef status = wait_idle(regs);
   if (status != HAL_OK) {
     return status;
   }
-  write_words(regs, OTBN_IMEM_REG_OFFSET, imem, imem_words);
-  write_words(regs, OTBN_DMEM_REG_OFFSET, dmem, dmem_words);
+  write_words(regs->IMEM, imem, imem_words);
+  write_words(regs->DMEM, dmem, dmem_words);
   return HAL_OK;
 }
 
@@ -58,10 +49,10 @@ HAL_StatusTypeDef HAL_OTBN_WriteData(const OTBN_HandleTypeDef *otbn, size_t offs
       !valid_data_range(offset, word_count)) {
     return HAL_ERROR;
   }
-  const mmio_region_t regs = mmio_region_from_addr(otbn->Instance);
+  OTBN_TypeDef *const regs = (OTBN_TypeDef *)otbn->Instance;
   const HAL_StatusTypeDef status = wait_idle(regs);
   if (status == HAL_OK) {
-    write_words(regs, OTBN_DMEM_REG_OFFSET + offset, words, word_count);
+    write_words(&regs->DMEM[offset / sizeof(uint32_t)], words, word_count);
   }
   return status;
 }
@@ -72,13 +63,14 @@ HAL_StatusTypeDef HAL_OTBN_ReadData(const OTBN_HandleTypeDef *otbn, size_t offse
       !valid_data_range(offset, word_count)) {
     return HAL_ERROR;
   }
-  const mmio_region_t regs = mmio_region_from_addr(otbn->Instance);
+  OTBN_TypeDef *const regs = (OTBN_TypeDef *)otbn->Instance;
   const HAL_StatusTypeDef status = wait_idle(regs);
   if (status != HAL_OK) {
     return status;
   }
+  const size_t base = offset / sizeof(uint32_t);
   for (size_t i = 0; i < word_count; ++i) {
-    words[i] = mmio_region_read32(regs, OTBN_DMEM_REG_OFFSET + offset + i * sizeof(uint32_t));
+    words[i] = regs->DMEM[base + i];
   }
   return HAL_OK;
 }
@@ -87,24 +79,24 @@ HAL_StatusTypeDef HAL_OTBN_Execute(const OTBN_HandleTypeDef *otbn) {
   if (otbn == NULL || otbn->Instance == 0) {
     return HAL_ERROR;
   }
-  const mmio_region_t regs = mmio_region_from_addr(otbn->Instance);
+  OTBN_TypeDef *const regs = (OTBN_TypeDef *)otbn->Instance;
   HAL_StatusTypeDef status = wait_idle(regs);
   if (status != HAL_OK) {
     return status;
   }
-  const uint32_t done = 1u << OTBN_INTR_STATE_DONE_BIT;
-  mmio_region_write32(regs, OTBN_INTR_STATE_REG_OFFSET, done);
-  mmio_region_write32(regs, OTBN_CMD_REG_OFFSET, kOtbnCmdExecute);
+  const uint32_t done = CCCD_BIT(OTBN_INTR_DONE_BIT);
+  regs->INTR_STATE = done;
+  regs->CMD = OTBN_CMD_EXECUTE;
   for (unsigned i = 0; i < kHalPollLimit; ++i) {
-    if (mmio_region_read32(regs, OTBN_STATUS_REG_OFFSET) == kOtbnStatusLocked) {
+    if (regs->STATUS == OTBN_STATUS_LOCKED) {
       return HAL_ERROR;
     }
-    if ((mmio_region_read32(regs, OTBN_INTR_STATE_REG_OFFSET) & done) != 0) {
+    if ((regs->INTR_STATE & done) != 0u) {
       status = wait_idle(regs);
       if (status != HAL_OK) {
         return status;
       }
-      return mmio_region_read32(regs, OTBN_ERR_BITS_REG_OFFSET) == 0 ? HAL_OK : HAL_ERROR;
+      return regs->ERR_BITS == 0u ? HAL_OK : HAL_ERROR;
     }
   }
   return HAL_TIMEOUT;

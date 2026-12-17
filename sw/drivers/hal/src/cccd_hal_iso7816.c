@@ -1,34 +1,26 @@
 #include "cccd_hal_iso7816.h"
 
-enum {
-  kStatus = 0x00,
-  kRxData = 0x04,
-  kTxData = 0x08,
-  kSessionActive = 1u << 0,
-  kAtrDone = 1u << 1,
-  kRxReady = 1u << 2,
-  kTxReady = 1u << 3,
-  kRxOverrun = 1u << 4,
-  kRxError = 1u << 8,
-};
-static const uint32_t kRxValid = UINT32_C(1) << 31;
-
-static volatile uint32_t *reg(const ISO7816_HandleTypeDef *card, unsigned offset) {
-  return (volatile uint32_t *)(card->Instance + offset);
-}
+#include "cccd.h"
 
 bool HAL_ISO7816_IsReady(const ISO7816_HandleTypeDef *card) {
-  const uint32_t ready = kSessionActive | kAtrDone;
-  return (*reg(card, kStatus) & ready) == ready;
+  if (card == NULL || card->Instance == 0) {
+    return false;
+  }
+  const ISO7816_TypeDef *const regs = (const ISO7816_TypeDef *)card->Instance;
+  const uint32_t ready = CCCD_BIT(ISO7816_STATUS_SESSION_ACTIVE_BIT) |
+                         CCCD_BIT(ISO7816_STATUS_ATR_DONE_BIT);
+  return (regs->STATUS & ready) == ready;
 }
 
-static HAL_StatusTypeDef wait_ready(const ISO7816_HandleTypeDef *card, uint32_t ready) {
+static HAL_StatusTypeDef wait_ready(const ISO7816_TypeDef *regs, uint32_t ready) {
+  const uint32_t active = CCCD_BIT(ISO7816_STATUS_SESSION_ACTIVE_BIT);
+  const uint32_t check = active | CCCD_BIT(ISO7816_STATUS_RX_OVERRUN_BIT);
   for (;;) {
-    uint32_t status = *reg(card, kStatus);
-    if ((status & (kSessionActive | kRxOverrun)) != kSessionActive) {
+    const uint32_t status = regs->STATUS;
+    if ((status & check) != active) {
       return HAL_ERROR;
     }
-    if (status & ready) {
+    if ((status & ready) != 0u) {
       return HAL_OK;
     }
   }
@@ -36,26 +28,36 @@ static HAL_StatusTypeDef wait_ready(const ISO7816_HandleTypeDef *card, uint32_t 
 
 HAL_StatusTypeDef HAL_ISO7816_Receive(const ISO7816_HandleTypeDef *card,
                                       uint8_t *data, size_t length) {
+  if (card == NULL || card->Instance == 0 || (data == NULL && length != 0)) {
+    return HAL_ERROR;
+  }
+  ISO7816_TypeDef *const regs = (ISO7816_TypeDef *)card->Instance;
+  const uint32_t rx_valid = CCCD_BIT(ISO7816_RX_DATA_VALID_BIT);
+  const uint32_t rx_check = rx_valid | CCCD_BIT(ISO7816_RX_DATA_ERROR_BIT);
   for (size_t i = 0; i < length; ++i) {
-    if (wait_ready(card, kRxReady) != HAL_OK) {
+    if (wait_ready(regs, CCCD_BIT(ISO7816_STATUS_RX_READY_BIT)) != HAL_OK) {
       return HAL_ERROR;
     }
-    uint32_t word = *reg(card, kRxData);
-    if ((word & (kRxValid | kRxError)) != kRxValid) {
+    const uint32_t word = regs->RX_DATA;
+    if ((word & rx_check) != rx_valid) {
       return HAL_ERROR;
     }
-    data[i] = (uint8_t)word;
+    data[i] = (uint8_t)(word & ISO7816_RX_DATA_BYTE_MASK);
   }
   return HAL_OK;
 }
 
 HAL_StatusTypeDef HAL_ISO7816_Transmit(const ISO7816_HandleTypeDef *card,
                                        const uint8_t *data, size_t length) {
+  if (card == NULL || card->Instance == 0 || (data == NULL && length != 0)) {
+    return HAL_ERROR;
+  }
+  ISO7816_TypeDef *const regs = (ISO7816_TypeDef *)card->Instance;
   for (size_t i = 0; i < length; ++i) {
-    if (wait_ready(card, kTxReady) != HAL_OK) {
+    if (wait_ready(regs, CCCD_BIT(ISO7816_STATUS_TX_READY_BIT)) != HAL_OK) {
       return HAL_ERROR;
     }
-    *reg(card, kTxData) = data[i];
+    regs->TX_DATA = (uint32_t)data[i] & ISO7816_TX_DATA_BYTE_MASK;
   }
   return HAL_OK;
 }

@@ -1,6 +1,6 @@
 // ECDSA-P256 public key embedded in the VP boot ROM (matches sw/boot_dev_key.pem).
 // To regenerate when rotating signing keys:
-//   python3 sw/sign_fw.py public-key <key.pem> vp/boot_key.h
+//   python3 sw/tools/sign_fw.py public-key <key.pem> vp/boot_key.h
 
 #include <stdint.h>
 

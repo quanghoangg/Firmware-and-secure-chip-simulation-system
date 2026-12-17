@@ -1,47 +1,19 @@
 #include "cccd_hal_mont.h"
 
-#include "sw/device/lib/base/mmio.h"
+#include "cccd.h"
 
 enum {
-  // secworks/modexp registers (0x000..0x1FF)
-  kMontName0          = 0x000,
-  kMontName1          = 0x004,
-  kMontVersion        = 0x008,
-  kMontCtrl           = 0x020,
-  kMontStatus         = 0x024,
-  kMontCyclesHigh     = 0x040,
-  kMontCyclesLow      = 0x044,
-  kMontModulusLength  = 0x080,
-  kMontExponentLength = 0x084,
-  kMontModulusPtrRst  = 0x0C0,
-  kMontModulusData    = 0x0C4,
-  kMontExponentPtrRst = 0x100,
-  kMontExponentData   = 0x104,
-  kMontMessagePtrRst  = 0x140,
-  kMontMessageData    = 0x144,
-  kMontResultPtrRst   = 0x180,
-  kMontResultData     = 0x184,
-
-  // 32-bit CIOS 256-bit Montgomery multiplier registers (0x200..0x29F)
-  kMulCtrl            = 0x200,
-  kMulStatus          = 0x204,
-  kMulN0Prime         = 0x208,
-  kMulCycles          = 0x20C,
-  kMulABase           = 0x220,
-  kMulBBase           = 0x240,
-  kMulNBase           = 0x260,
-  kMulResBase         = 0x280,
-
-  kMontCtrlStartBit   = 1u << 0,
-  kMontStatusReadyBit = 1u << 0,
-  kMontPollLimit      = 50000000u,
-  kMulPollLimit       = 10000u,
+  kMontPollLimit = 50000000u,
+  kMulPollLimit = 10000u,
 };
 
-static HAL_StatusTypeDef wait_status_ready(mmio_region_t region, ptrdiff_t offset,
-                                           uint32_t limit) {
+_Static_assert(HAL_MONT_MUL256_WORDS == MONT_MUL256_WORDS,
+               "HAL_MONT_MUL256_WORDS must match MONT_MUL256_WORDS");
+
+static HAL_StatusTypeDef wait_status_ready(volatile const uint32_t *status_reg,
+                                           uint32_t ready_mask, uint32_t limit) {
   for (uint32_t i = 0; i < limit; ++i) {
-    if ((mmio_region_read32(region, offset) & kMontStatusReadyBit) != 0) {
+    if ((*status_reg & ready_mask) != 0u) {
       return HAL_OK;
     }
   }
@@ -63,15 +35,15 @@ HAL_StatusTypeDef HAL_MONT_GetInfo(const MONT_HandleTypeDef *mont,
   if (mont == NULL || mont->Instance == 0) {
     return HAL_ERROR;
   }
-  const mmio_region_t region = mmio_region_from_addr(mont->Instance);
+  const MONT_TypeDef *const regs = (const MONT_TypeDef *)mont->Instance;
   if (name0 != NULL) {
-    *name0 = mmio_region_read32(region, kMontName0);
+    *name0 = regs->NAME0;
   }
   if (name1 != NULL) {
-    *name1 = mmio_region_read32(region, kMontName1);
+    *name1 = regs->NAME1;
   }
   if (version != NULL) {
-    *version = mmio_region_read32(region, kMontVersion);
+    *version = regs->VERSION;
   }
   return HAL_OK;
 }
@@ -88,7 +60,7 @@ HAL_StatusTypeDef HAL_MONT_ModExp(const MONT_HandleTypeDef *mont,
     return HAL_ERROR;
   }
   // Montgomery reduction requires an odd modulus.
-  if ((modulus[modulus_words - 1] & 1u) == 0) {
+  if ((modulus[modulus_words - 1] & 1u) == 0u) {
     return HAL_ERROR;
   }
 
@@ -96,65 +68,66 @@ HAL_StatusTypeDef HAL_MONT_ModExp(const MONT_HandleTypeDef *mont,
   // leading zero bits of headroom above the modulus to prevent intermediate
   // overflow (s + A + M < 4*M < 2^(32*hw_words)). Prepend one zero word when
   // either of the top two bits of modulus[0] is set.
-  const size_t pad = (modulus[0] & 0xc0000000u) != 0 ? 1u : 0u;
+  const size_t pad = (modulus[0] & 0xc0000000u) != 0u ? 1u : 0u;
   const size_t hw_words = modulus_words + pad;
   if (hw_words > HAL_MONT_MAX_WORDS) {
     return HAL_ERROR;
   }
 
-  const mmio_region_t region = mmio_region_from_addr(mont->Instance);
-  HAL_StatusTypeDef status = wait_status_ready(region, kMontStatus, kMontPollLimit);
+  MONT_TypeDef *const regs = (MONT_TypeDef *)mont->Instance;
+  const uint32_t ready = CCCD_BIT(MONT_STATUS_READY_BIT);
+  HAL_StatusTypeDef status = wait_status_ready(&regs->STATUS, ready, kMontPollLimit);
   if (status != HAL_OK) {
     return status;
   }
 
-  mmio_region_write32(region, kMontMessagePtrRst, 0);
+  regs->MESSAGE_PTR_RST = 0u;
   for (size_t i = 0; i < pad; ++i) {
-    mmio_region_write32(region, kMontMessageData, 0);
+    regs->MESSAGE_DATA = 0u;
   }
   for (size_t i = 0; i < modulus_words; ++i) {
-    mmio_region_write32(region, kMontMessageData, base[i]);
+    regs->MESSAGE_DATA = base[i];
   }
 
   // modexp_core iterates over modulus_length words of exponent memory, so
   // prepend zero words to align exponent with hw_words.
-  mmio_region_write32(region, kMontExponentPtrRst, 0);
+  regs->EXPONENT_PTR_RST = 0u;
   for (size_t i = 0; i < hw_words - exponent_words; ++i) {
-    mmio_region_write32(region, kMontExponentData, 0);
+    regs->EXPONENT_DATA = 0u;
   }
   for (size_t i = 0; i < exponent_words; ++i) {
-    mmio_region_write32(region, kMontExponentData, exponent[i]);
+    regs->EXPONENT_DATA = exponent[i];
   }
-  mmio_region_write32(region, kMontExponentLength, (uint32_t)hw_words);
+  regs->EXPONENT_LENGTH = (uint32_t)hw_words;
 
-  mmio_region_write32(region, kMontModulusPtrRst, 0);
+  regs->MODULUS_PTR_RST = 0u;
   for (size_t i = 0; i < pad; ++i) {
-    mmio_region_write32(region, kMontModulusData, 0);
+    regs->MODULUS_DATA = 0u;
   }
   for (size_t i = 0; i < modulus_words; ++i) {
-    mmio_region_write32(region, kMontModulusData, modulus[i]);
+    regs->MODULUS_DATA = modulus[i];
   }
-  mmio_region_write32(region, kMontModulusLength, (uint32_t)hw_words);
+  regs->MODULUS_LENGTH = (uint32_t)hw_words;
 
-  mmio_region_write32(region, kMontCtrl, kMontCtrlStartBit);
+  regs->CTRL = CCCD_BIT(MONT_CTRL_START_BIT);
 
-  status = wait_status_ready(region, kMontStatus, kMontPollLimit);
+  status = wait_status_ready(&regs->STATUS, ready, kMontPollLimit);
   if (status != HAL_OK) {
     return status;
   }
 
   if (cycles_out != NULL) {
-    const uint32_t hi = mmio_region_read32(region, kMontCyclesHigh);
-    const uint32_t lo = mmio_region_read32(region, kMontCyclesLow);
+    const uint32_t hi = regs->CYCLES_HIGH;
+    const uint32_t lo = regs->CYCLES_LOW;
     *cycles_out = ((uint64_t)hi << 32) | (uint64_t)lo;
   }
 
-  mmio_region_write32(region, kMontResultPtrRst, 0);
+  regs->RESULT_PTR_RST = 0u;
   for (size_t i = 0; i < pad; ++i) {
-    (void)mmio_region_read32(region, kMontResultData);
+    (void)regs->RESULT_DATA;
   }
   for (size_t i = 0; i < modulus_words; ++i) {
-    result[i] = mmio_region_read32(region, kMontResultData);
+    result[i] = regs->RESULT_DATA;
   }
   return HAL_OK;
 }
@@ -164,19 +137,20 @@ HAL_StatusTypeDef HAL_MONT_Mul256SetModulus(const MONT_HandleTypeDef *mont,
   if (mont == NULL || mont->Instance == 0 || modulus == NULL) {
     return HAL_ERROR;
   }
-  if ((modulus[0] & 1u) == 0) {
+  if ((modulus[0] & 1u) == 0u) {
     return HAL_ERROR;
   }
 
-  const mmio_region_t region = mmio_region_from_addr(mont->Instance);
-  HAL_StatusTypeDef status = wait_status_ready(region, kMulStatus, kMulPollLimit);
+  MONT_TypeDef *const regs = (MONT_TypeDef *)mont->Instance;
+  HAL_StatusTypeDef status =
+      wait_status_ready(&regs->MUL_STATUS, CCCD_BIT(MONT_MUL_STATUS_READY_BIT), kMulPollLimit);
   if (status != HAL_OK) {
     return status;
   }
 
-  mmio_region_write32(region, kMulN0Prime, compute_n0_prime(modulus[0]));
+  regs->MUL_N0_PRIME = compute_n0_prime(modulus[0]);
   for (size_t i = 0; i < HAL_MONT_MUL256_WORDS; ++i) {
-    mmio_region_write32(region, kMulNBase + (ptrdiff_t)(i * sizeof(uint32_t)), modulus[i]);
+    regs->MUL_N[i] = modulus[i];
   }
   return HAL_OK;
 }
@@ -190,48 +164,43 @@ HAL_StatusTypeDef HAL_MONT_Mul256Exec(const MONT_HandleTypeDef *mont,
     return HAL_ERROR;
   }
 
-  volatile uint32_t *const status_reg = (volatile uint32_t *)(mont->Instance + kMulStatus);
-  volatile uint32_t *const ctrl_reg   = (volatile uint32_t *)(mont->Instance + kMulCtrl);
-  volatile uint32_t *const reg_a      = (volatile uint32_t *)(mont->Instance + kMulABase);
-  volatile uint32_t *const reg_b      = (volatile uint32_t *)(mont->Instance + kMulBBase);
-  volatile uint32_t *const reg_res    = (volatile uint32_t *)(mont->Instance + kMulResBase);
-
-  if ((*status_reg & kMontStatusReadyBit) == 0) {
-    HAL_StatusTypeDef status =
-        wait_status_ready(mmio_region_from_addr(mont->Instance), kMulStatus, kMulPollLimit);
+  MONT_TypeDef *const regs = (MONT_TypeDef *)mont->Instance;
+  const uint32_t ready = CCCD_BIT(MONT_MUL_STATUS_READY_BIT);
+  if ((regs->MUL_STATUS & ready) == 0u) {
+    HAL_StatusTypeDef status = wait_status_ready(&regs->MUL_STATUS, ready, kMulPollLimit);
     if (status != HAL_OK) {
       return status;
     }
   }
 
-  reg_a[0] = a[0]; reg_b[0] = b[0];
-  reg_a[1] = a[1]; reg_b[1] = b[1];
-  reg_a[2] = a[2]; reg_b[2] = b[2];
-  reg_a[3] = a[3]; reg_b[3] = b[3];
-  reg_a[4] = a[4]; reg_b[4] = b[4];
-  reg_a[5] = a[5]; reg_b[5] = b[5];
-  reg_a[6] = a[6]; reg_b[6] = b[6];
-  reg_a[7] = a[7]; reg_b[7] = b[7];
-  *ctrl_reg = kMontCtrlStartBit;
+  regs->MUL_A[0] = a[0]; regs->MUL_B[0] = b[0];
+  regs->MUL_A[1] = a[1]; regs->MUL_B[1] = b[1];
+  regs->MUL_A[2] = a[2]; regs->MUL_B[2] = b[2];
+  regs->MUL_A[3] = a[3]; regs->MUL_B[3] = b[3];
+  regs->MUL_A[4] = a[4]; regs->MUL_B[4] = b[4];
+  regs->MUL_A[5] = a[5]; regs->MUL_B[5] = b[5];
+  regs->MUL_A[6] = a[6]; regs->MUL_B[6] = b[6];
+  regs->MUL_A[7] = a[7]; regs->MUL_B[7] = b[7];
+  regs->MUL_CTRL = CCCD_BIT(MONT_MUL_CTRL_START_BIT);
 
   uint32_t poll = 0;
-  while ((*status_reg & kMontStatusReadyBit) == 0) {
+  while ((regs->MUL_STATUS & ready) == 0u) {
     if (++poll >= kMulPollLimit) {
       return HAL_TIMEOUT;
     }
   }
 
   if (cycles_out != NULL) {
-    *cycles_out = *(volatile uint32_t *)(mont->Instance + kMulCycles);
+    *cycles_out = regs->MUL_CYCLES;
   }
-  result[0] = reg_res[0];
-  result[1] = reg_res[1];
-  result[2] = reg_res[2];
-  result[3] = reg_res[3];
-  result[4] = reg_res[4];
-  result[5] = reg_res[5];
-  result[6] = reg_res[6];
-  result[7] = reg_res[7];
+  result[0] = regs->MUL_RES[0];
+  result[1] = regs->MUL_RES[1];
+  result[2] = regs->MUL_RES[2];
+  result[3] = regs->MUL_RES[3];
+  result[4] = regs->MUL_RES[4];
+  result[5] = regs->MUL_RES[5];
+  result[6] = regs->MUL_RES[6];
+  result[7] = regs->MUL_RES[7];
   return HAL_OK;
 }
 
