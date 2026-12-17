@@ -13,9 +13,7 @@
 
 #include "Vvp_top.h"
 #include "Vvp_top__Dpi.h"
-#ifdef CCCD_ISO7816_READER
 #include "iso7816_reader.h"
-#endif
 
 extern "C" {
 bool cccd_uart0_rx_pending(void);
@@ -45,10 +43,11 @@ struct Options {
   std::string uart1_log = CCCD_DEFAULT_LOG_UART1;
   std::uint64_t cycles = 0;
   bool auto_run = false;
+  bool iso = false;
 };
 
 void PrintUsage(std::ostream &out) {
-  out << "Usage: cccd-vp [--run] [--flash FW.bin] [--uart-log FILE] [--uart0-log FILE] [--cycles COUNT]\n";
+  out << "Usage: cccd-vp [--run] [--iso] [--flash FW.bin] [--uart-log FILE] [--uart0-log FILE] [--cycles COUNT]\n";
 }
 
 void PrintPrompt() {
@@ -61,7 +60,8 @@ void PrintHelp() {
             << "  p, pause   Pause simulation\n"
             << "  reset      Reset chip for normal flash boot (boot_mode=0)\n"
             << "  boot       Reset chip into UART0 bootloader (boot_mode=1)\n"
-            << "  s, status  Show simulation state, cycle count, rst_ni, and boot_mode\n"
+            << "  iso        Start built-in ISO 7816-3 contact reader test\n"
+            << "  s, status  Show simulation state, cycle count, rst_ni, boot_mode, and iso\n"
             << "  h, help    Show this help message\n"
             << "  q, quit    Exit simulator\n";
 }
@@ -157,6 +157,10 @@ bool ParseOptions(int argc, char **argv, Options &options) {
       options.auto_run = true;
       continue;
     }
+    if (option == "--iso") {
+      options.iso = true;
+      continue;
+    }
     if (i + 1 == argc) {
       return false;
     }
@@ -238,6 +242,8 @@ int main(int argc, char **argv) {
   std::uint64_t reset_remaining = reset_cycles;
   bool running = options.auto_run;
   bool in_boot_mode = false;
+  bool iso_active = options.iso;
+  const bool iso_exit_on_done = options.iso;
   cccd_uart0_set_rx_enabled(false);
   bool owns_console_fd = false;
   ConsoleHandle console{OpenConsoleFd(owns_console_fd), owns_console_fd};
@@ -246,13 +252,24 @@ int main(int argc, char **argv) {
   bool tried_tty_fallback = console.owned || (isatty(console.fd) != 0);
   std::string line_buf;
   int result = 0;
-#ifdef CCCD_ISO7816_READER
   Iso7816Reader reader;
   auto reader_result = Iso7816Reader::Result::Running;
-#endif
+
+  auto deactivate_iso = [&]() {
+    iso_active = false;
+    reader = Iso7816Reader{};
+    reader_result = Iso7816Reader::Result::Running;
+    top.card_clk_i = 0;
+    top.card_rst_ni = 0;
+    top.reader_drive_low_i = 0;
+    top.eval();
+  };
 
   auto trigger_reset = [&](bool boot_mode) {
     in_boot_mode = boot_mode;
+    iso_active = false;
+    reader = Iso7816Reader{};
+    reader_result = Iso7816Reader::Result::Running;
     cccd_uart0_set_rx_enabled(boot_mode);
     top.boot_mode_i = boot_mode ? 1 : 0;
     top.card_clk_i = 0;
@@ -265,10 +282,6 @@ int main(int argc, char **argv) {
     top.rst_ni = 0;
     top.eval();
     reset_remaining = reset_cycles;
-#ifdef CCCD_ISO7816_READER
-    reader = Iso7816Reader{};
-    reader_result = Iso7816Reader::Result::Running;
-#endif
   };
 
   auto dispatch_command = [&](std::string_view raw_line) {
@@ -297,11 +310,23 @@ int main(int argc, char **argv) {
       running = true;
       std::cout << "Resetting chip into UART0 bootloader...\n";
       PrintPrompt();
+    } else if (cmd == "iso") {
+      reader = Iso7816Reader{};
+      reader_result = Iso7816Reader::Result::Running;
+      top.card_clk_i = 0;
+      top.card_rst_ni = 0;
+      top.reader_drive_low_i = 0;
+      top.eval();
+      iso_active = true;
+      running = true;
+      std::cout << "Starting ISO7816 reader session...\n";
+      PrintPrompt();
     } else if (cmd == "s" || cmd == "status") {
       std::cout << (running ? "RUNNING" : "PAUSED")
                 << " cycle=" << cycle
                 << " rst_ni=" << static_cast<int>(top.rst_ni)
-                << " boot_mode=" << static_cast<int>(top.boot_mode_i) << '\n';
+                << " boot_mode=" << static_cast<int>(top.boot_mode_i)
+                << " iso=" << (iso_active ? "ACTIVE" : "IDLE") << '\n';
       PrintPrompt();
     } else if (cmd == "h" || cmd == "help") {
       PrintHelp();
@@ -427,32 +452,33 @@ int main(int argc, char **argv) {
       result = 1;
       break;
     }
-#ifdef CCCD_ISO7816_READER
-    if (top.rst_ni) {
+    if (top.rst_ni && iso_active) {
       // This fixture runs reader CLK at half the SoC clock, 3.6864 MHz.
       top.card_clk_i = !top.card_clk_i;
       top.eval();
       if (top.card_clk_i) {
         reader_result = reader.Tick(top);
         if (reader_result != Iso7816Reader::Result::Running) {
-          result = reader_result == Iso7816Reader::Result::Passed ? 0 : 1;
-          break;
+          const auto completed = reader_result;
+          deactivate_iso();
+          if (iso_exit_on_done) {
+            result = completed == Iso7816Reader::Result::Passed ? 0 : 1;
+            break;
+          }
+          PrintPrompt();
         }
       }
     }
-#endif
     ++cycle;
     if (options.cycles != 0 && cycle == options.cycles) {
       break;
     }
   }
 
-#ifdef CCCD_ISO7816_READER
-  if (result == 0 && !stop_requested && reader_result == Iso7816Reader::Result::Running) {
+  if (iso_exit_on_done && result == 0 && !stop_requested && iso_active) {
     std::cerr << "ISO7816 session incomplete\n";
     result = 1;
   }
-#endif
 
   top.final();
   return result;

@@ -59,13 +59,15 @@ Các lệnh tại dấu nhắc tương tác `vp:>> ` (không phân biệt hoa/th
 | `p`, `pause` | Tạm dừng clock mô phỏng (CPU về 0%). |
 | `reset` | Reset chip khởi động bình thường (`boot_mode_i=0`) như nút RESET trên chip thật, **giữ nguyên `/dev/pts/X` và `/dev/pts/Y`**. |
 | `boot` | Reset chip ép vào chế độ nạp UART0 bootloader thủ công (`boot_mode_i=1`), giữ nguyên cả hai PTY. |
-| `s`, `status` | Hiển thị trạng thái (`RUNNING` / `PAUSED`), số chu kỳ `cycle` và `rst_ni`. |
+| `iso` | Kích hoạt đầu đọc ISO 7816 contact tích hợp (`Iso7816Reader`) để chạy một phiên kiểm thử APDU T=0 mà không cần tắt/build lại VP. |
+| `s`, `status` | Hiển thị trạng thái (`RUNNING` / `PAUSED`), số chu kỳ `cycle`, `rst_ni` và trạng thái đầu đọc `iso`. |
 | `h`, `help` | In danh sách lệnh. |
 | `q`, `quit` | Thoát trình mô phỏng (tương đương `Ctrl+C`). |
 
 Các tùy chọn dòng lệnh của `cccd-vp` khi chạy trực tiếp (`./build/cccd-vp` hoặc `./build/secure-boot/cccd-vp`):
 
 - `--run`: chạy mô phỏng ngay lập tức mà không dừng chờ tại `vp:>> ` (phù hợp cho script/chạy không tương tác, vẫn nhận lệnh nếu gõ vào stdin).
+- `--iso`: tự kích hoạt đầu đọc ISO 7816 contact (`Iso7816Reader`) và tự thoát với mã `0`/`1` khi phiên kiểm thử hoàn tất (dùng kèm `--run` cho kiểm thử tự động một lần).
 - `--flash FW.bin`: **tùy chọn**, nạp sẵn vùng flash mô phỏng trước khi nhả reset (`./build/cccd-vp --flash /path/to/fw.bin`). Nếu Flash đã có firmware và `boot_mode_i=0`, Boot ROM sẽ xác minh (nếu bật Secure Boot) và boot thẳng.
 - `--uart-log FILE`, `--uart0-log FILE`, `--cycles COUNT`: đổi tệp log console `UART1` (mặc định `uart1.log`), tệp log `UART0` (mặc định `uart0.log`), hoặc giới hạn số chu kỳ chạy.
 - Theo dõi toàn bộ log console `UART1` (kể cả khi chưa mở PTY):
@@ -388,19 +390,10 @@ Nhấn **Enter** tại `csrng>` để sinh block tiếp theo từ trạng thái 
 
 ## Ví dụ ISO 7816 contact
 
-Example `iso7816_contact` mô phỏng CCCD ở vai trò thẻ T=0. Đầu đọc trong VP cấp clock 3,6864 MHz và điều khiển `RST`, rồi trao đổi từng bit trên đường `I/O` bán song công. IP phía thẻ phát ATR `3B 00` ngay cả khi Ibex còn chạy Boot ROM. Firmware dùng HAL MMIO và lớp T=0 để xử lý `SELECT AID` cho AID demo `F0 43 43 43 44 01` và lệnh đọc phiên bản `80 CA 00 00 01`.
+Example `iso7816_contact` mô phỏng CCCD ở vai trò thẻ T=0. Đầu đọc `Iso7816Reader` được **tích hợp sẵn trong `cccd-vp`** (không cần build lại VP với cờ riêng): khi kích hoạt bằng lệnh `iso`, đầu đọc cấp clock 3,6864 MHz và điều khiển `RST`, rồi trao đổi từng bit trên đường `I/O` bán song công. IP phía thẻ phát ATR `3B 00` tự động, còn firmware dùng HAL MMIO và lớp T=0 để xử lý `SELECT AID` cho AID demo `F0 43 43 43 44 01` và lệnh đọc phiên bản `80 CA 00 00 01`.
 
-Bật đầu đọc ISO 7816 tích hợp trên VP bằng `-DCCCD_ISO7816_READER=ON`:
-
-```sh
-cd vp
-cmake --preset ninja -DCCCD_ISO7816_READER=ON
-cmake --build --preset build
-```
-
-(Gõ `r` + Enter tại `vp:>> ` để chạy.)
-
-Ở terminal thứ hai, build và nạp `iso7816_contact` qua UART:
+1. Chạy VP bình thường (`cd vp && cmake --workflow --preset build`, hoặc `build-secure-boot` với Secure Boot), mở `miniterm /dev/pts/Y 115200 --raw` (UART1), rồi gõ `r` + Enter tại `vp:>> `.
+2. Ở terminal thứ hai, build và nạp `iso7816_contact` qua `UART0` (`/dev/pts/X`):
 
 ```sh
 cd sw/example/iso7816_contact
@@ -408,13 +401,24 @@ cmake --workflow --preset build
 cmake -E env CCCD_UART_PORT=/dev/pts/X cmake --build --preset build --target flash
 ```
 
-Đầu đọc tự chạy một phiên và in `ISO7816 PASS` trong terminal VP nếu các phản hồi đúng. Nó kiểm tra thời điểm bắt đầu ATR, parity, mã trạng thái khi chưa chọn ứng dụng hoặc gửi sai độ dài, rồi chọn AID và đọc phiên bản. Để chạy cùng phiên qua Secure Boot, bật thêm `ninja-secure-boot` ở VP (`cmake --preset ninja-secure-boot -DCCCD_ISO7816_READER=ON && cmake --build --preset build-secure-boot`, gõ `r` tại `vp:>> `) rồi build và nạp example bằng preset Secure Boot:
+(Hoặc với Secure Boot:)
 
 ```sh
 cd sw/example/iso7816_contact
 cmake --workflow --preset build-secure-boot
 cmake -E env CCCD_UART_PORT=/dev/pts/X cmake --build --preset build-secure-boot --target flash
 ```
+
+3. Gõ `reset` + Enter tại `vp:>> ` — trên `UART1` sẽ hiện `SECURE_BOOT_OK` (nếu bật Secure Boot) và dòng:
+
+```text
+ISO 7816 contact card ready.
+Type 'iso' in VP console (vp:>>) to start reader test.
+```
+
+4. Gõ `iso` + Enter tại `vp:>> ` để chạy phiên kiểm thử 6 bước APDU (kiểm tra thời điểm bắt đầu ATR, parity, mã trạng thái khi chưa chọn ứng dụng hoặc gửi sai độ dài, chọn AID và đọc phiên bản). Khi đạt, terminal VP in `ISO7816 PASS` rồi tự ngắt kết nối thẻ và quay lại `vp:>> ` — bạn có thể gõ `iso` lại nhiều lần, `reset`, hoặc nạp firmware khác ngay trên cùng phiên VP.
+
+(Để chạy tự động một lần và tự thoát với mã 0/1: `./build/cccd-vp --iso --run --flash sw/example/iso7816_contact/build/sw/iso7816_contact.bin`.)
 
 IP phát ATR tự động. FIFO nhận giữ header T=0 đầu tiên trong lúc ROM nạp và xác minh firmware. Software đọc/ghi qua ba thanh ghi 32 bit.
 

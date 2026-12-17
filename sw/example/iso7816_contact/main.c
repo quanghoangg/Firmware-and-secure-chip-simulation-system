@@ -1,4 +1,5 @@
 #include "cccd.h"
+#include "cccd_hal_uart.h"
 #include "cccd_iso7816_t0.h"
 
 static HAL_StatusTypeDef handle_command(const ISO7816_HandleTypeDef *card, bool *selected) {
@@ -48,6 +49,18 @@ static HAL_StatusTypeDef handle_command(const ISO7816_HandleTypeDef *card, bool 
 }
 
 int main(void) {
+  const UART_HandleTypeDef console = {
+      .Instance = CCCD_UART1_BASE,
+      .ClockHz = SystemCoreClock,
+      .BaudRate = CCCD_UART_BAUD,
+  };
+  static const uint8_t banner[] =
+      "ISO 7816 contact card ready.\r\n"
+      "Type 'iso' in VP console (vp:>>) to start reader test.\r\n";
+  if (HAL_UART_Init(&console) == HAL_OK) {
+    (void)HAL_UART_Transmit(&console, banner, sizeof(banner) - 1);
+  }
+
   const ISO7816_HandleTypeDef card = {.Instance = CCCD_ISO7816_BASE};
   for (;;) {
     while (!HAL_ISO7816_IsReady(&card)) {

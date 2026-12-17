@@ -31,7 +31,6 @@ option(CCCD_SECURE_BOOT "Build boot ROM with ECDSA-P256 verified boot" OFF)
 set(CCCD_BOOT_KEY_DIR "${CMAKE_CURRENT_SOURCE_DIR}" CACHE PATH
   "Directory containing boot_key.h for secure boot")
 option(CCCD_AES_ROUND_TRACE "Enable AES round trace output in simulation" OFF)
-option(CCCD_ISO7816_READER "Enable built-in ISO 7816 reader fixture" OFF)
 set(RISCV_TOOLCHAIN_ROOT "" CACHE PATH "LLVM installation prefix for the RV32 boot ROM")
 
 get_filename_component(cccd_root "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
@@ -61,18 +60,13 @@ add_custom_command(
   DEPENDS cccd_boot_rom "${CCCD_ROM_BINARY}" "${embed_tool}"
   VERBATIM)
 
-add_executable(cccd-vp src/main.cpp src/uart_pty.cpp "${embedded_rom}")
+add_executable(cccd-vp src/main.cpp src/uart_pty.cpp src/iso7816_reader.cpp "${embedded_rom}")
 target_compile_features(cccd-vp PRIVATE cxx_std_17)
 target_link_libraries(cccd-vp PRIVATE util)
 target_compile_definitions(cccd-vp PRIVATE
   "CCCD_DEFAULT_LOG_UART0=\"${CMAKE_BINARY_DIR}/uart0.log\""
   "CCCD_DEFAULT_LOG_UART1=\"${CMAKE_BINARY_DIR}/uart1.log\"")
 add_dependencies(cccd-vp cccd_boot_rom)
-
-if(CCCD_ISO7816_READER)
-  target_sources(cccd-vp PRIVATE src/iso7816_reader.cpp)
-  target_compile_definitions(cccd-vp PRIVATE CCCD_ISO7816_READER=1)
-endif()
 
 if(CCCD_AES_ROUND_TRACE)
   set(aes_trace_arg +define+CCCD_AES_ROUND_TRACE)
