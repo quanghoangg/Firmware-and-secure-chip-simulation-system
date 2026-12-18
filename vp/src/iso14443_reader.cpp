@@ -24,7 +24,8 @@ constexpr std::uint64_t kFieldOnGuardCycles = 2048;
 constexpr std::uint64_t kInterFrameCycles = 2048;
 constexpr std::uint64_t kLayer3TimeoutCycles = 4000;
 constexpr std::uint64_t kReqaPollTimeoutCycles = 4096;
-constexpr unsigned kMaxReqaPolls = 600;
+// Allow up to ~14.8M SoC cycles for ECDSA-P256 Secure Boot + CSRNG init.
+constexpr unsigned kMaxReqaPolls = 4000;
 constexpr std::uint64_t kSilenceCrcCycles = 20000;
 constexpr std::uint64_t kSilenceHaltCycles = 12000;
 constexpr std::uint64_t kLayer4TimeoutCycles = 1000000;
