@@ -18,6 +18,7 @@
 #include "regs/cccd_flash_ctrl_regs.h"
 #include "regs/cccd_otbn_regs.h"
 #include "regs/cccd_iso7816_regs.h"
+#include "regs/cccd_iso14443_regs.h"
 #include "regs/cccd_mont_regs.h"
 #include "regs/cccd_boot_ctrl_regs.h"
 
@@ -37,6 +38,7 @@ extern "C" {
 #define FLASH_CTRL  ((FLASH_CTRL_TypeDef *)CCCD_FLASH_CTRL_BASE)
 #define OTBN        ((OTBN_TypeDef *)CCCD_OTBN_BASE)
 #define ISO7816     ((ISO7816_TypeDef *)CCCD_ISO7816_BASE)
+#define ISO14443    ((ISO14443_TypeDef *)CCCD_ISO14443_BASE)
 #define MONT        ((MONT_TypeDef *)CCCD_MONT_BASE)
 #define BOOT_CTRL   ((BOOT_CTRL_TypeDef *)CCCD_BOOT_CTRL_BASE)
 
