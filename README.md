@@ -1,6 +1,6 @@
 # cccd
 
-cccd là SoC RV32 với Ibex, TL-UL, Boot ROM, flash, SRAM và các IP dual-UART (`UART0` nạp bootloader, `UART1` console/log), AES, HMAC/SHA-2, KMAC/SHA-3, `entropy_src`, CSRNG, EDN, OTBN từ OpenTitan cùng các khối ISO 7816 contact, Montgomery (`modexp` + CIOS `Mul256`) và `BOOT_CTRL`. Sau reset, Ibex chạy Boot ROM (tích hợp UART Bootloader v1 và tùy chọn Fast Secure Boot ECDSA-P256) rồi thực thi firmware trực tiếp từ flash. VP là chương trình mô phỏng Verilator chạy độc lập trên Linux.
+cccd là SoC RV32 với Ibex, TL-UL, Boot ROM, flash, SRAM và các IP dual-UART (`UART0` nạp bootloader, `UART1` console/log), AES, HMAC/SHA-2, KMAC/SHA-3, `entropy_src`, CSRNG, EDN, OTBN từ OpenTitan cùng các khối thẻ thông minh Dual-Interface (ISO 7816 contact và ISO 14443A contactless 13,56 MHz với Layer 2/3 phần cứng + Layer 4 T=CL), Montgomery (`modexp` + CIOS `Mul256`) và `BOOT_CTRL`. Sau reset, Ibex chạy Boot ROM (tích hợp UART Bootloader v1 và tùy chọn Fast Secure Boot ECDSA-P256) rồi thực thi firmware trực tiếp từ flash. VP là chương trình mô phỏng Verilator chạy độc lập trên Linux.
 
 ## Build và chạy
 
@@ -60,7 +60,8 @@ Các lệnh tại dấu nhắc tương tác `vp:>> ` (không phân biệt hoa/th
 | `reset` | Reset chip khởi động bình thường (`boot_mode_i=0`) như nút RESET trên chip thật, **giữ nguyên `/dev/pts/X` và `/dev/pts/Y`**. |
 | `boot` | Reset chip ép vào chế độ nạp UART0 bootloader thủ công (`boot_mode_i=1`), giữ nguyên cả hai PTY. |
 | `iso` | Kích hoạt đầu đọc ISO 7816 contact tích hợp (`Iso7816Reader`) để chạy một phiên kiểm thử APDU T=0 mà không cần tắt/build lại VP. |
-| `s`, `status` | Hiển thị trạng thái (`RUNNING` / `PAUSED`), số chu kỳ `cycle`, `rst_ni` và trạng thái đầu đọc `iso`. |
+| `nfc` | Kích hoạt đầu đọc ISO 14443A contactless tích hợp (`Iso14443Reader`) để chạy một phiên kiểm thử RF Layer 2/3/4 (T=CL + APDU) mà không cần tắt/build lại VP. |
+| `s`, `status` | Hiển thị trạng thái (`RUNNING` / `PAUSED`), số chu kỳ `cycle`, `rst_ni`, `boot_mode`, cùng trạng thái hai đầu đọc `iso` và `nfc`. |
 | `h`, `help` | In danh sách lệnh. |
 | `q`, `quit` | Thoát trình mô phỏng (tương đương `Ctrl+C`). |
 
@@ -68,6 +69,7 @@ Các tùy chọn dòng lệnh của `cccd-vp` khi chạy trực tiếp (`./build
 
 - `--run`: chạy mô phỏng ngay lập tức mà không dừng chờ tại `vp:>> ` (phù hợp cho script/chạy không tương tác, vẫn nhận lệnh nếu gõ vào stdin).
 - `--iso`: tự kích hoạt đầu đọc ISO 7816 contact (`Iso7816Reader`) và tự thoát với mã `0`/`1` khi phiên kiểm thử hoàn tất (dùng kèm `--run` cho kiểm thử tự động một lần).
+- `--nfc`: tự kích hoạt đầu đọc ISO 14443A contactless (`Iso14443Reader`) và tự thoát với mã `0`/`1` khi phiên kiểm thử hoàn tất (dùng kèm `--run`). Khi truyền đồng thời `--iso --nfc` cùng `--run`, VP chạy tuần tự phiên kiểm thử ISO 7816 contact rồi tự động chuyển sang phiên ISO 14443A contactless trên cùng một lần khởi động (phục vụ kiểm thử Dual-Interface).
 - `--flash FW.bin`: **tùy chọn**, nạp sẵn vùng flash mô phỏng trước khi nhả reset (`./build/cccd-vp --flash /path/to/fw.bin`). Nếu Flash đã có firmware và `boot_mode_i=0`, Boot ROM sẽ xác minh (nếu bật Secure Boot) và boot thẳng.
 - `--uart-log FILE`, `--uart0-log FILE`, `--cycles COUNT`: đổi tệp log console `UART1` (mặc định `uart1.log`), tệp log `UART0` (mặc định `uart0.log`), hoặc giới hạn số chu kỳ chạy.
 - Theo dõi toàn bộ log console `UART1` (kể cả khi chưa mở PTY):
@@ -143,6 +145,7 @@ Boot ROM (`vp/boot_rom/boot_rom.c`, `vp/boot_rom/uart_boot.c`, xây dựng trên
 | Thanh ghi Montgomery (`modexp` + `Mul256`) | `0x4000A000` | 4 KiB |
 | Thanh ghi `UART1` (Console / App) | `0x4000B000` | 4 KiB |
 | Thanh ghi `BOOT_CTRL` (`boot_mode_i`) | `0x4000C000` | 256 byte |
+| Thanh ghi ISO 14443A contactless | `0x4000D000` | 4 KiB |
 | Thanh ghi OTBN | `0x40010000` | 64 KiB |
 
 Khi bắt đầu mô phỏng, vùng Boot ROM chứa mã đã build từ `vp/boot_rom/` và nhúng sẵn vào `cccd-vp`. Vùng flash khởi đầu trống (`0xff`) trừ khi truyền `--flash`. Ibex bắt đầu tại `0x00040080`, chạy `flash_ctrl` init; nếu `BOOT_CTRL.STATUS[0] == 1` hoặc Flash trống thì mở UART Bootloader v1 trên `UART0` (báo sẵn sàng trên `UART1`) rồi dừng chờ `reset`; nếu `BOOT_CTRL.STATUS[0] == 0` và Flash có mã thì xác minh chữ ký (nếu bật Secure Boot), bật `EXEC`, chạy `fence.i` và nhảy sang `0x20000080`. Startup của firmware cài vector ngắt, chép `.data` từ flash vào SRAM, xóa `.bss` rồi gọi `main`.
@@ -430,6 +433,107 @@ IP phát ATR tự động. FIFO nhận giữ header T=0 đầu tiên trong lúc 
 
 Bản demo dùng direct convention, 372 chu kỳ clock đầu đọc mỗi ETU và polling. Khi gặp lỗi ký tự, firmware chờ đầu đọc reset phiên. Phạm vi còn lại của chuẩn gồm PPS, T=1, cơ chế truyền lại ký tự và lớp điện của tiếp điểm vật lý.
 
+## ISO 14443A contactless và Dual-Interface
+
+SoC tích hợp ngoại vi thẻ thông minh không tiếp xúc ISO/IEC 14443A (`hw/rtl/cccd_iso14443.sv`, tốc độ 106 kbps, tần số sóng mang 13,56 MHz) song song với khối ISO 7816 contact để hỗ trợ hoàn chỉnh mô hình **Dual-Interface CCCD**.
+
+### Kiến trúc ISO 14443A (Layer 2/3 phần cứng + Layer 4 T=CL)
+
+- **Ranh giới AFE–Digital trên `cccd_top` (`hw/rtl/cccd_top.sv`)**: tách biệt sạch khỏi mạch tương tự (analog front-end) qua 4 tín hiệu số: `rf_clk_i` (đồng hồ sóng mang 13,56 MHz phục hồi từ AFE), `rf_field_i` (phát hiện trường RF), `rf_rx_i` (tín hiệu giải điều chế 100% ASK từ đầu đọc PCD) và `rf_tx_o` (tín hiệu điều chế tải sóng mang phụ từ thẻ PICC). Bus TL-UL (`clk_i`, 7,3728 MHz) và miền RF (`rf_clk_i`) được cách ly CDC bằng `prim_flop_2sync`, `prim_sync_reqack_data` và hai FIFO bất đồng bộ `prim_fifo_async`.
+- **Layer 2 PHY phần cứng (`hw/rtl/cccd_iso14443_phy.sv`)**: giải mã Modified Miller 100% ASK (hỗ trợ khung ngắn 7 bit, khung chuẩn 8 bit + parity lẻ + kiểm tra `CRC_A`, và khung anticollision cắt giữa byte), mã hóa Manchester trên sóng mang phụ 847,5 kHz ($f_c/16$), tự động tính/gắn `CRC_A` (ISO/IEC 13239: giá trị khởi đầu `0x6363`, đa thức phản chiếu `0x8408`) và căn lưới thời gian **FDT (Frame Delay Time)** chính xác theo chu kỳ `rf_clk_i`.
+- **Layer 3 Anticollision phần cứng (`hw/rtl/cccd_iso14443_anticoll.sv`)**: FSM phần cứng tự động xử lý `REQA`/`WUPA` → `ATQA`, chống đụng độ CL1/CL2 theo bit và theo byte (`NVB` đầy đủ hoặc từng phần), `SELECT` CL1/CL2 → `SAK` cho cả **UID 4 byte** (single-cascade) và **UID 7 byte** (double-cascade với cascade tag `0x88`), lệnh `HLTA`, rồi chuyển tiếp khung Layer 4 lên firmware ở trạng thái `ACTIVE`.
+- **Layer 4 T=CL và tầng APDU dùng chung (firmware)**: driver HAL (`sw/drivers/hal/include/cccd_hal_iso14443.h`) và middleware T=CL không chặn (`sw/middleware/include/cccd_iso14443_tcl.h`) xử lý `RATS`/`ATS` (`FSCI=2`, `FSC=32`, historical bytes `"CCCD"`), `PPS`, `I-Block` có chaining RX/TX, `R(ACK)`/`R(NAK)` (truyền lại khi lỗi), `S(WTX)` và `S(DESELECT)`. Tầng ứng dụng `cccd_apdu` (`sw/middleware/include/cccd_apdu.h`) dùng chung cho cả ISO 7816 T=0 lẫn ISO 14443A T=CL (hỗ trợ `SELECT AID` `F0 43 43 43 44 01`, đọc phiên bản `80 CA 00 00 01`, `GET CHALLENGE` `00 84` từ `CSRNG`, `ECHO_CHAIN` `80 E0`, `WTX_TEST` `80 F0` và chuyển chế độ UID 4B/7B `80 F2`).
+
+Thanh ghi ngoại vi nằm tại `0x4000_D000` (`CCCD_ISO14443_BASE` / `ISO14443`, định nghĩa trong `sw/arch/include/regs/cccd_iso14443_regs.h`):
+
+| Offset | Thanh ghi | Truy cập | Nội dung |
+| --- | --- | --- | --- |
+| `0x000` | `CTRL` | R/W | Bit 0 `ENABLE`, bit 1 `AUTO_ANTICOLL`, bit 2 `AUTO_CRC_TX`, bit 3 `UID_7BYTE`; xung W1P: bit 4 `GO_HALT`, bit 5 `CLEAR_RX`, bit 6 `CLEAR_TX`. |
+| `0x004` | `STATUS` | R | Bit 0 `FIELD_ON`, bit 3–1 `STATE` (`0=POWER_OFF`, `1=IDLE`, `2=READY1`, `3=READY2`, `4=ACTIVE`, `5=HALT`, `6=READY1*`, `7=READY2*`), bit 4 `RX_FRAME_READY`, bit 5 `RX_CRC_OK`, bit 6 `RX_PARITY_ERR`, bit 7 `RX_OVERRUN`, bit 8 `TX_BUSY`, bit 9 `TX_READY`, bit 10 `RX_VALID`, bit 11 `ACTIVE`. |
+| `0x008` | `ATQA` | R/W | Giá trị `ATQA` 16 bit (mặc định `0x0004` cho UID 4B, `0x0044` cho UID 7B). |
+| `0x00C` | `SAK` | R/W | Byte `SAK` cuối 8 bit (mặc định `0x20`, báo hỗ trợ ISO 14443-4). |
+| `0x010` | `UID0` | R/W | 4 byte đầu của UID (`UID[0..3]`, LSB là byte 0). |
+| `0x014` | `UID1` | R/W | 3 byte tiếp theo của UID (`UID[4..6]` tại bit 23–0 khi bật `UID_7BYTE`). |
+| `0x018` | `RX_INFO` | R | Bit 15–0 độ dài byte khung nhận (`LEN`), bit 23–16 số bit dư cuối (`LAST_BITS`). |
+| `0x01C` | `RX_DATA` | R | Lấy một byte từ RX FIFO: bit 31 `VALID`, bit 7–0 là byte dữ liệu. |
+| `0x020` | `TX_DATA` | W | Đẩy một byte cần phát vào TX FIFO (bit 7–0). |
+| `0x024` | `TX_CMD` | W | Bit 0 `START` phát khung từ TX FIFO, bit 1 `HALT_AFTER_TX` tự về `HALT` sau khi phát, bit 15–8 `FDT_MIN_N`. |
+| `0x028` | `FDT_CYCLES` | R | Số chu kỳ `rf_clk_i` trôi qua kể từ EOF của khung RX gần nhất. |
+
+### Build và kiểm thử `iso14443_contactless` và `dual_interface`
+
+Đầu đọc ISO 14443A (`Iso14443Reader`) được **tích hợp sẵn trong `cccd-vp`** cùng với `Iso7816Reader`.
+
+#### 1. Chạy tương tác trên VP (`vp:>> nfc` và `vp:>> iso`)
+
+Khởi chạy VP ở terminal thứ nhất (`cd vp && cmake --workflow --preset build`, hoặc `build-secure-boot` với Secure Boot), mở `miniterm /dev/pts/Y 115200 --raw` (`UART1`), gõ `r` + Enter tại `vp:>> `. Ở terminal thứ hai, build và nạp một trong hai firmware qua `UART0` (`/dev/pts/X`):
+
+- **Contactless thuần (`sw/example/iso14443_contactless`)**:
+
+```sh
+cd sw/example/iso14443_contactless
+cmake --workflow --preset build
+cmake -E env CCCD_UART_PORT=/dev/pts/X cmake --build --preset build --target flash
+
+# Hoặc với Secure Boot:
+cmake --workflow --preset build-secure-boot
+cmake -E env CCCD_UART_PORT=/dev/pts/X cmake --build --preset build-secure-boot --target flash
+```
+
+Sau khi gõ `reset` tại `vp:>> `, `UART1` in:
+
+```text
+ISO 14443A contactless card ready.
+Type 'nfc' in VP console (vp:>>) to start reader test.
+```
+
+Gõ `nfc` + Enter tại `vp:>> ` để chạy trọn bộ kịch bản kiểm thử RF (REQA/ATQA, anticollision CL1 `NVB=0x25` và `0x20`, SELECT CL1, RATS/ATS, PPS, SELECT AID, bỏ qua khung sai CRC, `R(NAK)` retry, `GET CHALLENGE` từ CSRNG, `ECHO_CHAIN` 64 byte, `WTX`, chuyển sang UID 7B → `S(DESELECT)` → HALT → `WUPA` → CL1/CL2 SELECT → `HLTA`). Khi đạt, VP in `ISO14443 PASS` và quay lại dấu nhắc `vp:>> `.
+
+- **Dual-Interface (`sw/example/dual_interface`)**:
+
+```sh
+cd sw/example/dual_interface
+cmake --workflow --preset build
+cmake -E env CCCD_UART_PORT=/dev/pts/X cmake --build --preset build --target flash
+
+# Hoặc với Secure Boot:
+cmake --workflow --preset build-secure-boot
+cmake -E env CCCD_UART_PORT=/dev/pts/X cmake --build --preset build-secure-boot --target flash
+```
+
+Sau khi gõ `reset` tại `vp:>> `, `UART1` in:
+
+```text
+Dual-interface CCCD ready (ISO 7816 contact + ISO 14443A contactless).
+Type 'iso' or 'nfc' in VP console (vp:>>).
+```
+
+Firmware chạy vòng lặp polling không chặn đồng thời cả hai ngoại vi `ISO7816` và `ISO14443` với ngữ cảnh phiên độc lập cho từng giao diện. Tại `vp:>> `, bạn có thể gõ `iso` để kiểm thử contact (`ISO7816 PASS`) và gõ `nfc` để kiểm thử contactless (`ISO14443 PASS`) trên cùng một phiên VP.
+
+#### 2. Kiểm thử tự động (CLI và script hồi quy Python)
+
+Sau khi đã build `cccd-vp` và các firmware ở bước trên, có thể chạy kiểm thử một lệnh tự động (từ thư mục gốc repo):
+
+```sh
+# Chạy trực tiếp cccd-vp (tự thoát với mã 0/1)
+./vp/build/cccd-vp --run --nfc \
+  --flash sw/example/iso14443_contactless/build/sw/iso14443_contactless.bin
+./vp/build/cccd-vp --run --iso --nfc \
+  --flash sw/example/dual_interface/build/sw/dual_interface.bin
+
+# Script hồi quy tự động (kiểm tra cả banner UART1 và toàn bộ mốc log đầu đọc)
+python3 vp/tests/iso14443.py vp/build/cccd-vp \
+  sw/example/iso14443_contactless/build/sw/iso14443_contactless.bin
+python3 vp/tests/dual_interface.py vp/build/cccd-vp \
+  sw/example/dual_interface/build/sw/dual_interface.bin
+
+# Kiểm thử tự động với Secure Boot (VP build-secure-boot + firmware .signed.bin)
+python3 vp/tests/iso14443.py vp/build/secure-boot/cccd-vp \
+  sw/example/iso14443_contactless/build/secure-boot/sw/iso14443_contactless.signed.bin
+python3 vp/tests/dual_interface.py vp/build/secure-boot/cccd-vp \
+  sw/example/dual_interface/build/secure-boot/sw/dual_interface.signed.bin
+```
+
 ## Ví dụ flash_ctrl
 
 Example `flash_ctrl` chạy firmware từ bank 0 và dùng trang cuối của bank 1 tại `0x2000f800` để thử xóa, ghi bốn word, đọc lại và so sánh. Lệnh ghi đi qua hai cửa sổ ghi 64 byte. Sau đó example xóa lại trang và kiểm tra các word đã ghi trở về `0xffffffff`. UART in `Flash demo PASS` khi toàn bộ thao tác thành công.
@@ -560,9 +664,9 @@ Theo dõi kết quả qua `miniterm /dev/pts/Y 115200 --raw` (UART1) hoặc `tai
 
 `sw/` được tổ chức theo kiến trúc SDK kiểu STM32 hoàn toàn độc lập (target CMake `cccd_sdk`), không dùng bất kỳ thư viện OpenTitan DIF/MMIO nào:
 
-- **`sw/arch/` (`cccd_arch`)**: lớp CMSIS tĩnh gồm [cccd_types.h](sw/arch/include/cccd_types.h) (`__IO`/`__I`/`__O`, helper bit-field, `CCCD_MUBI4_*`), [cccd_memmap.h](sw/arch/include/cccd_memmap.h), [cccd.h](sw/arch/include/cccd.h), 11 header cấu trúc thanh ghi trong `sw/arch/include/regs/` (kiểm tra offset bằng `_Static_assert`), mã khởi động `sw/arch/startup/` (`startup_cccd.S`, `system_cccd.c`) và các linker script tĩnh `sw/arch/ld/` (`flash.ld`, `flash_signed.ld`, `flash_32k.ld`).
+- **`sw/arch/` (`cccd_arch`)**: lớp CMSIS tĩnh gồm [cccd_types.h](sw/arch/include/cccd_types.h) (`__IO`/`__I`/`__O`, helper bit-field, `CCCD_MUBI4_*`), [cccd_memmap.h](sw/arch/include/cccd_memmap.h), [cccd.h](sw/arch/include/cccd.h), 12 header cấu trúc thanh ghi trong `sw/arch/include/regs/` (kiểm tra offset bằng `_Static_assert`), mã khởi động `sw/arch/startup/` (`startup_cccd.S`, `system_cccd.c`) và các linker script tĩnh `sw/arch/ld/` (`flash.ld`, `flash_signed.ld`, `flash_32k.ld`).
 - **`sw/drivers/hal/` (`cccd_hal`)**: driver ngoại vi viết trực tiếp trên struct CMSIS của `sw/arch/`, dùng handle có trường `Instance` chứa địa chỉ IP và các hàm `HAL_*` polling trả `HAL_OK`, `HAL_ERROR` hoặc `HAL_TIMEOUT`. Header công khai nằm trong `sw/drivers/hal/include/`.
-- **`sw/middleware/` (`cccd_middleware`)**: các module mật mã và giao thức tầng cao xây dựng trên HAL ([ECDSA-P256](sw/middleware/include/cccd_ecdsa_p256.h), [ISO 7816 T=0](sw/middleware/include/cccd_iso7816_t0.h)).
+- **`sw/middleware/` (`cccd_middleware`)**: các module mật mã và giao thức tầng cao xây dựng trên HAL ([ECDSA-P256](sw/middleware/include/cccd_ecdsa_p256.h), [ISO 7816 T=0](sw/middleware/include/cccd_iso7816_t0.h), [ISO 14443A T=CL](sw/middleware/include/cccd_iso14443_tcl.h), [APDU dùng chung](sw/middleware/include/cccd_apdu.h)).
 
 | Driver / Middleware | Chức năng |
 | --- | --- |
@@ -575,6 +679,7 @@ Theo dõi kết quả qua `miniterm /dev/pts/Y 115200 --raw` (UART1) hoặc `tai
 | [EDN](sw/drivers/hal/include/cccd_hal_edn.h) | Cấu hình auto-request, số block mỗi lệnh Generate và chu kỳ reseed |
 | [Flash](sw/drivers/hal/include/cccd_hal_flash.h) | Khởi tạo controller, cấu hình quyền vùng dữ liệu, xóa trang 2 KiB, ghi và đọc word 32 bit qua FIFO |
 | [ISO 7816](sw/drivers/hal/include/cccd_hal_iso7816.h) | Đọc/ghi byte contact ISO 7816 và kiểm tra trạng thái ATR (kèm middleware [T=0](sw/middleware/include/cccd_iso7816_t0.h)) |
+| [ISO 14443A](sw/drivers/hal/include/cccd_hal_iso14443.h) | Cấu hình ATQA/SAK/UID (4B/7B), theo dõi trạng thái RF/Layer 3 và nhận/phát khung ISO 14443A (kèm middleware [T=CL](sw/middleware/include/cccd_iso14443_tcl.h) và [APDU dùng chung](sw/middleware/include/cccd_apdu.h)) |
 | [Montgomery](sw/drivers/hal/include/cccd_hal_mont.h) | Lũy thừa modulo `HAL_MONT_ModExp()` (`modexp`) và nhân Montgomery 256-bit 153 chu kỳ `HAL_MONT_Mul256*()` (kèm middleware [ECDSA-P256](sw/middleware/include/cccd_ecdsa_p256.h)) |
 | [OTBN](sw/drivers/hal/include/cccd_hal_otbn.h) | Nạp IMEM, đọc/ghi DMEM và chạy chương trình OTBN qua polling |
 
@@ -582,7 +687,7 @@ Theo dõi kết quả qua `miniterm /dev/pts/Y 115200 --raw` (UART1) hoặc `tai
 
 ## Mã nguồn và môi trường
 
-- `hw/` chứa RTL ghép nối SoC (`hw/rtl/cccd_top.sv`, `hw/rtl/cccd_soc_pkg.sv` tĩnh, `hw/rtl/cccd_iso7816.sv`, `hw/rtl/cccd_mont*.sv`) và toàn bộ RTL của các IP đã vendor trong `hw/ip/<name>/rtl/` (giữ nguyên tên tệp gốc: `prim`, `prim_generic`, `tlul`, `ibex`, `uart`, `aes`, `hmac`, `kmac`, `entropy_src`, `csrng`, `edn`, `flash_ctrl`, `otbn`, `modexp`, `support`).
+- `hw/` chứa RTL ghép nối SoC (`hw/rtl/cccd_top.sv`, `hw/rtl/cccd_soc_pkg.sv` tĩnh, `hw/rtl/cccd_iso7816.sv`, `hw/rtl/cccd_iso14443*.sv`, `hw/rtl/cccd_mont*.sv`) và toàn bộ RTL của các IP đã vendor trong `hw/ip/<name>/rtl/` (giữ nguyên tên tệp gốc: `prim`, `prim_generic`, `tlul`, `ibex`, `uart`, `aes`, `hmac`, `kmac`, `entropy_src`, `csrng`, `edn`, `flash_ctrl`, `otbn`, `modexp`, `support`).
 - `sw/` là SDK firmware độc lập (`cccd_sdk`): kiến trúc CMSIS & startup/linker tĩnh (`sw/arch/`), driver HAL (`sw/drivers/hal/`), middleware (`sw/middleware/`), công cụ host (`sw/tools/flash_uart.py`, `sw/tools/sign_fw.py`), khóa dev mặc định (`sw/boot_dev_key.pem`) và các firmware mẫu (`sw/example/`).
 - `vp/` là dự án CMake hoàn toàn độc lập với `sw/` (`vp/CMakeLists.txt`, `vp/CMakePresets.json`): chứa toàn bộ mã nguồn Boot ROM tự chứa bên trong `vp/boot_rom/` (`arch/` với struct CMSIS + `startup_rom.S` + `rom.ld` tĩnh, `boot_rom.c`, `uart_boot.{h,c}`, `secure_boot.{h,c}`, `bin_to_vmem.py`), khóa công khai tĩnh `vp/boot_key.h`, trình mô phỏng `cccd-vp`, và `vp/rtl/uartdpi.sv` nối 2 PTY Linux (`uart0` nạp bootloader + `vp/build/uart0.log`, `uart1` console + `vp/build/uart1.log`). Khi hàng đợi PTY đầy, tệp log vẫn nhận toàn bộ đầu ra UART.
 - `cmake/` chứa `riscv-toolchain.cmake` (LLVM cho RV32), `cccd-example.cmake` (build firmware và target `flash` không phụ thuộc VP) và `cccd-rtl.cmake` (tập hợp gói, nguồn và tệp lint RTL từ `hw/ip/` dành cho `vp/`).
