@@ -11,6 +11,10 @@ module cccd_top (
   input logic card_io_i,
   output logic card_io_o,
   output logic card_io_en_o,
+  input logic rf_clk_i,
+  input logic rf_field_i,
+  input logic rf_rx_i,
+  output logic rf_tx_o,
   input logic entropy_rng_valid_i,
   input logic [3:0] entropy_rng_bits_i,
   output logic entropy_rng_enable_o,
@@ -95,6 +99,11 @@ module cccd_top (
   cccd_iso7816 u_iso7816 (
     .clk_i, .rst_ni, .tl_i(device_request[Iso7816Device]), .tl_o(device_response[Iso7816Device]),
     .card_clk_i, .card_rst_ni, .card_io_i, .card_io_o, .card_io_en_o
+  );
+
+  cccd_iso14443 u_iso14443 (
+    .clk_i, .rst_ni, .tl_i(device_request[Iso14443Device]), .tl_o(device_response[Iso14443Device]),
+    .rf_clk_i, .rf_field_i, .rf_rx_i, .rf_tx_o
   );
 
   cccd_mont u_mont (

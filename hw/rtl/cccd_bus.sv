@@ -64,6 +64,9 @@ module cccd_bus (
     end else if (request.a_address >= BootCtrlBase &&
                  request.a_address < BootCtrlBase + BootCtrlSize) begin
       select_device = SelectWidth'(BootCtrlDevice);
+    end else if (request.a_address >= Iso14443Base &&
+                 request.a_address < Iso14443Base + Iso14443Size) begin
+      select_device = SelectWidth'(Iso14443Device);
     end else begin
       select_device = SelectWidth'(NumDevices);
     end
