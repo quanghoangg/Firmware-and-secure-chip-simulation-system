@@ -205,6 +205,24 @@ module cccd_iso14443 (
 
   assign reg_error = (re && !read_addr_valid) || (we && !write_addr_valid);
 
+  logic ctrl_clear_rx_wr, ctrl_clear_tx_wr, ctrl_go_halt_wr, tx_cmd_start_wr;
+  assign ctrl_go_halt_wr  = we && (addr == CtrlAddr) && be[0] && wdata[4];
+  assign ctrl_clear_rx_wr = we && (addr == CtrlAddr) && be[0] && wdata[5];
+  assign ctrl_clear_tx_wr = we && (addr == CtrlAddr) && be[0] && wdata[6];
+  assign tx_cmd_start_wr  = we && (addr == TxCmdAddr) && be[0] && wdata[0];
+
+  logic cfg_reg_wr;
+  assign cfg_reg_wr = we && (
+    (addr == CtrlAddr && be[0]) ||
+    (addr == AtqaAddr && (be[0] || be[1])) ||
+    (addr == SakAddr  && be[0]) ||
+    (addr == Uid0Addr && (be != 4'b0000)) ||
+    (addr == Uid1Addr && (be[2:0] != 3'b000))
+  );
+
+  logic field_fell_bus;
+  assign field_fell_bus = field_on_bus_prev_q && !field_on_bus;
+
   logic rx_sw_avail, rx_sw_pop, rx_flush_pop, rx_predrain_pop;
   assign rx_sw_avail     = rx_frame_ready_q && !rx_flushing_q && rx_fifo_rvalid_bus &&
                            (rx_rdata_tag == rx_active_id_q);
@@ -217,7 +235,9 @@ module cccd_iso14443 (
   assign rx_fifo_rready_bus = rx_sw_pop || rx_flush_pop || rx_predrain_pop;
 
   assign rx_meta_dst_ack = rx_meta_dst_req && !rx_flushing_q && !rx_predrain_pop &&
-                           ((rx_meta_dst_len == 16'd0) || rx_meta_dst_overrun ||
+                           !ctrl_clear_rx_wr && !tx_cmd_start_wr && !field_fell_bus &&
+                           (!field_on_bus || (rx_meta_dst_len == 16'd0) ||
+                            rx_meta_dst_overrun ||
                             (rx_fifo_rvalid_bus && (rx_rdata_tag == rx_meta_dst_id)));
 
   logic [2:0] effective_state_bus;
@@ -276,24 +296,6 @@ module cccd_iso14443 (
   assign tx_sw_done_pulse_bus = tx_sw_done_tog_bus ^ tx_sw_done_prev_q;
 
   // Bus-domain sequential registers & CDC source control
-  logic ctrl_clear_rx_wr, ctrl_clear_tx_wr, ctrl_go_halt_wr, tx_cmd_start_wr;
-  assign ctrl_go_halt_wr  = we && (addr == CtrlAddr) && be[0] && wdata[4];
-  assign ctrl_clear_rx_wr = we && (addr == CtrlAddr) && be[0] && wdata[5];
-  assign ctrl_clear_tx_wr = we && (addr == CtrlAddr) && be[0] && wdata[6];
-  assign tx_cmd_start_wr  = we && (addr == TxCmdAddr) && be[0] && wdata[0];
-
-  logic cfg_reg_wr;
-  assign cfg_reg_wr = we && (
-    (addr == CtrlAddr && be[0]) ||
-    (addr == AtqaAddr && (be[0] || be[1])) ||
-    (addr == SakAddr  && be[0]) ||
-    (addr == Uid0Addr && (be != 4'b0000)) ||
-    (addr == Uid1Addr && (be[2:0] != 3'b000))
-  );
-
-  logic field_fell_bus;
-  assign field_fell_bus = field_on_bus_prev_q && !field_on_bus;
-
   always_ff @(posedge clk_i or negedge rst_ni) begin
     if (!rst_ni) begin
       ctrl_enable_q        <= 1'b0;
@@ -376,7 +378,7 @@ module cccd_iso14443 (
                         ctrl_uid_7byte_q, ctrl_auto_crc_tx_q,
                         ctrl_auto_anticoll_q, ctrl_enable_q};
         cfg_req_q   <= 1'b1;
-        cfg_dirty_q <= 1'b0;
+        cfg_dirty_q <= cfg_reg_wr;
       end else if (cfg_reg_wr) begin
         // Wait 1 cycle so updated *_q flops are captured cleanly into cfg_snap_q
         cfg_dirty_q <= 1'b1;
@@ -431,6 +433,12 @@ module cccd_iso14443 (
         rx_overrun_bus_q    <= 1'b0;
         rx_len_bus_q        <= 16'd0;
         rx_last_bits_bus_q  <= 8'd0;
+      end else if (!field_on_bus) begin
+        rx_frame_ready_q <= 1'b0;
+        if (rx_meta_dst_ack) begin
+          rx_flushing_q <= 1'b1;
+          rx_flush_id_q <= rx_meta_dst_id;
+        end
       end else if (tx_cmd_start_wr) begin
         if (rx_frame_ready_q) begin
           rx_flushing_q <= 1'b1;
