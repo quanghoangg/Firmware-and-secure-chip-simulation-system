@@ -60,7 +60,7 @@ add_custom_command(
   DEPENDS cccd_boot_rom "${CCCD_ROM_BINARY}" "${embed_tool}"
   VERBATIM)
 
-add_executable(cccd-vp src/main.cpp src/uart_pty.cpp src/iso7816_reader.cpp "${embedded_rom}")
+add_executable(cccd-vp src/main.cpp src/uart_pty.cpp src/iso7816_reader.cpp src/iso14443_reader.cpp "${embedded_rom}")
 target_compile_features(cccd-vp PRIVATE cxx_std_17)
 target_link_libraries(cccd-vp PRIVATE util)
 target_compile_definitions(cccd-vp PRIVATE
@@ -83,6 +83,9 @@ verilate(cccd-vp
     "${CMAKE_CURRENT_SOURCE_DIR}/../hw/rtl/cccd_bus.sv"
     "${CMAKE_CURRENT_SOURCE_DIR}/../hw/rtl/cccd_iso7816.sv"
     "${CMAKE_CURRENT_SOURCE_DIR}/../hw/rtl/cccd_iso7816_serial.sv"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../hw/rtl/cccd_iso14443_phy.sv"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../hw/rtl/cccd_iso14443_anticoll.sv"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../hw/rtl/cccd_iso14443.sv"
     ${CCCD_RTL_SOURCES}
     "${CMAKE_CURRENT_SOURCE_DIR}/../hw/rtl/cccd_mont_mul256.sv"
     "${CMAKE_CURRENT_SOURCE_DIR}/../hw/rtl/cccd_mont.sv"

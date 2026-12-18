@@ -6,6 +6,10 @@ module vp_top (
   input logic card_rst_ni,
   input logic reader_drive_low_i,
   output logic contact_io_o,
+  input logic rf_clk_i,
+  input logic rf_field_i,
+  input logic rf_rx_i,
+  output logic rf_tx_o,
   output logic cpu_fault_o
 );
   import cccd_soc_pkg::*;
@@ -32,6 +36,7 @@ module vp_top (
     .boot_mode_i,
     .card_clk_i, .card_rst_ni, .card_io_i(contact_io_o),
     .card_io_o(card_io), .card_io_en_o(card_io_en),
+    .rf_clk_i, .rf_field_i, .rf_rx_i, .rf_tx_o,
     .entropy_rng_enable_o(entropy_rng_enable),
     .entropy_rng_valid_i(entropy_rng_enable), .entropy_rng_bits_i(entropy_rng_bits)
   );

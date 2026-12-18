@@ -13,6 +13,7 @@
 
 #include "Vvp_top.h"
 #include "Vvp_top__Dpi.h"
+#include "iso14443_reader.h"
 #include "iso7816_reader.h"
 
 extern "C" {
@@ -44,10 +45,11 @@ struct Options {
   std::uint64_t cycles = 0;
   bool auto_run = false;
   bool iso = false;
+  bool nfc = false;
 };
 
 void PrintUsage(std::ostream &out) {
-  out << "Usage: cccd-vp [--run] [--iso] [--flash FW.bin] [--uart-log FILE] [--uart0-log FILE] [--cycles COUNT]\n";
+  out << "Usage: cccd-vp [--run] [--iso] [--nfc] [--flash FW.bin] [--uart-log FILE] [--uart0-log FILE] [--cycles COUNT]\n";
 }
 
 void PrintPrompt() {
@@ -61,7 +63,8 @@ void PrintHelp() {
             << "  reset      Reset chip for normal flash boot (boot_mode=0)\n"
             << "  boot       Reset chip into UART0 bootloader (boot_mode=1)\n"
             << "  iso        Start built-in ISO 7816-3 contact reader test\n"
-            << "  s, status  Show simulation state, cycle count, rst_ni, boot_mode, and iso\n"
+            << "  nfc        Start built-in ISO 14443A contactless reader test\n"
+            << "  s, status  Show simulation state, cycle count, rst_ni, boot_mode, iso, and nfc\n"
             << "  h, help    Show this help message\n"
             << "  q, quit    Exit simulator\n";
 }
@@ -161,6 +164,10 @@ bool ParseOptions(int argc, char **argv, Options &options) {
       options.iso = true;
       continue;
     }
+    if (option == "--nfc" || option == "--nfc-full") {
+      options.nfc = true;
+      continue;
+    }
     if (i + 1 == argc) {
       return false;
     }
@@ -211,6 +218,9 @@ int main(int argc, char **argv) {
   top.card_clk_i = 0;
   top.card_rst_ni = 0;
   top.reader_drive_low_i = 0;
+  top.rf_clk_i = 0;
+  top.rf_field_i = 0;
+  top.rf_rx_i = 1;
   // Drive a reset edge even when Ibex is holding its internal clock gated.
   top.rst_ni = 1;
   top.eval();
@@ -243,7 +253,10 @@ int main(int argc, char **argv) {
   bool running = options.auto_run;
   bool in_boot_mode = false;
   bool iso_active = options.iso;
-  const bool iso_exit_on_done = options.iso;
+  bool nfc_pending = options.nfc && options.iso;
+  bool nfc_active = options.nfc && !options.iso;
+  const bool iso_exit_on_done = options.iso && !options.nfc;
+  const bool nfc_exit_on_done = options.nfc;
   cccd_uart0_set_rx_enabled(false);
   bool owns_console_fd = false;
   ConsoleHandle console{OpenConsoleFd(owns_console_fd), owns_console_fd};
@@ -254,6 +267,8 @@ int main(int argc, char **argv) {
   int result = 0;
   Iso7816Reader reader;
   auto reader_result = Iso7816Reader::Result::Running;
+  Iso14443Reader nfc_reader;
+  auto nfc_result = Iso14443Reader::Result::Running;
 
   auto deactivate_iso = [&]() {
     iso_active = false;
@@ -265,16 +280,43 @@ int main(int argc, char **argv) {
     top.eval();
   };
 
+  auto deactivate_nfc = [&]() {
+    nfc_active = false;
+    nfc_reader = Iso14443Reader{};
+    nfc_result = Iso14443Reader::Result::Running;
+    top.rf_clk_i = 0;
+    top.rf_field_i = 0;
+    top.rf_rx_i = 1;
+    top.eval();
+  };
+
+  auto activate_nfc = [&]() {
+    nfc_reader = Iso14443Reader{};
+    nfc_result = Iso14443Reader::Result::Running;
+    top.rf_clk_i = 0;
+    top.rf_field_i = 0;
+    top.rf_rx_i = 1;
+    top.eval();
+    nfc_active = true;
+  };
+
   auto trigger_reset = [&](bool boot_mode) {
     in_boot_mode = boot_mode;
     iso_active = false;
     reader = Iso7816Reader{};
     reader_result = Iso7816Reader::Result::Running;
+    nfc_active = false;
+    nfc_pending = false;
+    nfc_reader = Iso14443Reader{};
+    nfc_result = Iso14443Reader::Result::Running;
     cccd_uart0_set_rx_enabled(boot_mode);
     top.boot_mode_i = boot_mode ? 1 : 0;
     top.card_clk_i = 0;
     top.card_rst_ni = 0;
     top.reader_drive_low_i = 0;
+    top.rf_clk_i = 0;
+    top.rf_field_i = 0;
+    top.rf_rx_i = 1;
     if (!top.rst_ni) {
       top.rst_ni = 1;
       top.eval();
@@ -321,12 +363,18 @@ int main(int argc, char **argv) {
       running = true;
       std::cout << "Starting ISO7816 reader session...\n";
       PrintPrompt();
+    } else if (cmd == "nfc") {
+      activate_nfc();
+      running = true;
+      std::cout << "Starting ISO14443A reader session...\n";
+      PrintPrompt();
     } else if (cmd == "s" || cmd == "status") {
       std::cout << (running ? "RUNNING" : "PAUSED")
                 << " cycle=" << cycle
                 << " rst_ni=" << static_cast<int>(top.rst_ni)
                 << " boot_mode=" << static_cast<int>(top.boot_mode_i)
-                << " iso=" << (iso_active ? "ACTIVE" : "IDLE") << '\n';
+                << " iso=" << (iso_active ? "ACTIVE" : "IDLE")
+                << " nfc=" << (nfc_active ? "ACTIVE" : "IDLE") << '\n';
       PrintPrompt();
     } else if (cmd == "h" || cmd == "help") {
       PrintHelp();
@@ -461,12 +509,45 @@ int main(int argc, char **argv) {
         if (reader_result != Iso7816Reader::Result::Running) {
           const auto completed = reader_result;
           deactivate_iso();
-          if (iso_exit_on_done) {
-            result = completed == Iso7816Reader::Result::Passed ? 0 : 1;
+          if (completed != Iso7816Reader::Result::Passed) {
+            if (options.iso) {
+              result = 1;
+              break;
+            }
+            PrintPrompt();
+          } else if (nfc_pending) {
+            nfc_pending = false;
+            activate_nfc();
+          } else if (iso_exit_on_done) {
+            result = 0;
+            break;
+          } else {
+            PrintPrompt();
+          }
+        }
+      }
+    }
+    if (top.rst_ni && nfc_active) {
+      // Tick rf_clk_i at 2 rising edges per SoC clk_i cycle (~14.7 MHz async carrier).
+      for (int rf_edge = 0; rf_edge < 2 && nfc_active; ++rf_edge) {
+        top.rf_clk_i = 1;
+        top.eval();
+        nfc_result = nfc_reader.Tick(top);
+        if (nfc_result != Iso14443Reader::Result::Running) {
+          const auto completed = nfc_result;
+          deactivate_nfc();
+          if (nfc_exit_on_done) {
+            result = completed == Iso14443Reader::Result::Passed ? 0 : 1;
             break;
           }
           PrintPrompt();
+          break;
         }
+        top.rf_clk_i = 0;
+        top.eval();
+      }
+      if (nfc_exit_on_done && !nfc_active) {
+        break;
       }
     }
     ++cycle;
@@ -475,8 +556,14 @@ int main(int argc, char **argv) {
     }
   }
 
-  if (iso_exit_on_done && result == 0 && !stop_requested && iso_active) {
-    std::cerr << "ISO7816 session incomplete\n";
+  if ((options.iso || options.nfc) && result == 0 && !stop_requested &&
+      (iso_active || nfc_active || nfc_pending)) {
+    if (iso_active) {
+      std::cerr << "ISO7816 session incomplete\n";
+    }
+    if (nfc_active || nfc_pending) {
+      std::cerr << "ISO14443 session incomplete\n";
+    }
     result = 1;
   }
 
