@@ -8,16 +8,12 @@
 #include "cccd_hal_edn.h"
 #include "cccd_hal_entropy_src.h"
 #include "cccd_hal_uart.h"
+#include "vectors.h"
 
 enum {
   kMaxMessageBytes = 256,
   kHexPrefixBytes = 4,
   kLineCapacity = kHexPrefixBytes + 2 * kMaxMessageBytes,
-};
-
-static const uint8_t kDemoKey[HAL_AES_BLOCK_BYTES] = {
-    0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
-    0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f,
 };
 
 typedef enum {
@@ -32,6 +28,17 @@ static bool write_text(const UART_HandleTypeDef *uart, const char *text) {
     ++length;
   }
   return HAL_UART_Transmit(uart, (const uint8_t *)text, length) == HAL_OK;
+}
+
+static bool erase_utf8_char(const UART_HandleTypeDef *uart, const uint8_t *line,
+                            size_t *length) {
+  if (*length == 0) {
+    return true;
+  }
+  do {
+    --*length;
+  } while (*length > 0 && (line[*length] & 0xc0u) == 0x80u);
+  return write_text(uart, "\b \b");
 }
 
 static LineResult read_line(const UART_HandleTypeDef *uart, uint8_t *line,
@@ -51,29 +58,26 @@ static LineResult read_line(const UART_HandleTypeDef *uart, uint8_t *line,
       }
       return too_long ? kLineTooLong : kLineReady;
     }
-
     // Drain the rest of an overlong line so its prefix never reaches AES.
     if (too_long) {
       continue;
     }
     if (byte == '\b' || byte == 0x7f) {
-      if (*length > 0) {
-        do {
-          --*length;
-        } while (*length > 0 && (line[*length] & 0xc0u) == 0x80u);
-        if (!write_text(uart, "\b \b")) {
-          return kUartError;
-        }
+      if (!erase_utf8_char(uart, line, length)) {
+        return kUartError;
       }
-    } else if (byte >= ' ' || byte == '\t') {
-      if (*length == kLineCapacity) {
-        too_long = true;
-      } else {
-        line[(*length)++] = byte;
-        if (HAL_UART_Transmit(uart, &byte, 1) != HAL_OK) {
-          return kUartError;
-        }
-      }
+      continue;
+    }
+    if (byte < ' ' && byte != '\t') {
+      continue;
+    }
+    if (*length == kLineCapacity) {
+      too_long = true;
+      continue;
+    }
+    line[(*length)++] = byte;
+    if (HAL_UART_Transmit(uart, &byte, 1) != HAL_OK) {
+      return kUartError;
     }
   }
   return kUartError;
@@ -214,14 +218,12 @@ int main(void) {
     if (result == kUartError) {
       return 1;
     }
-
     if (result == kLineTooLong || !decode_message(line, &length)) {
       if (!write_text(&uart, "ERROR: enter up to 256 bytes as text or hex:<pairs of digits>.\r\n")) {
         return 1;
       }
       continue;
     }
-
     if (!encrypt_message(&uart, &aes, line, length)) {
       return 1;
     }

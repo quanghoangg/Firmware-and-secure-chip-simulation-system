@@ -1,54 +1,54 @@
-from pathlib import Path
-import subprocess
+#!/usr/bin/env python3
+"""Automated regression test for Montgomery (modexp + Mul256 + ECDSA-P256) firmware."""
+
+from __future__ import annotations
+
 import sys
-from tempfile import TemporaryDirectory
 from time import monotonic, sleep
+
+from vp_harness import VpProcess, parse_test_args
 
 PASS_MARKER = b"MONTGOMERY PASS\r\n"
 FAIL_MARKER = b"MONTGOMERY FAIL\r\n"
 
 
-def wait_for_result(log_path: Path, vp: subprocess.Popen, deadline: float) -> bytes:
+def wait_for_result(vp: VpProcess, deadline: float) -> bytes:
+    assert vp.proc is not None
     while monotonic() < deadline:
-        if log_path.is_file():
-            content = log_path.read_bytes()
+        if vp.uart1_log.is_file():
+            content = vp.uart1_log.read_bytes()
             if FAIL_MARKER in content:
-                raise AssertionError(f"Montgomery self-test failed:\n{content.decode('utf-8', 'replace')}")
+                raise AssertionError(
+                    f"Montgomery self-test failed:\n{content.decode('utf-8', 'replace')}"
+                )
             if PASS_MARKER in content:
                 return content
-        if vp.poll() is not None:
-            actual = log_path.read_bytes() if log_path.is_file() else b""
+        if vp.proc.poll() is not None:
+            actual = vp.uart1_log.read_bytes() if vp.uart1_log.is_file() else b""
             raise AssertionError(
-                f"VP exited early with code {vp.returncode}:\n{actual.decode('utf-8', 'replace')}"
+                f"VP exited early with code {vp.proc.returncode}:\n"
+                f"{actual.decode('utf-8', 'replace')}"
             )
         sleep(0.05)
-    actual = log_path.read_bytes() if log_path.is_file() else b""
+    actual = vp.uart1_log.read_bytes() if vp.uart1_log.is_file() else b""
     raise AssertionError(
         f"Timed out waiting for Montgomery self-test:\n{actual.decode('utf-8', 'replace')}"
     )
 
 
-def main():
-    with TemporaryDirectory(prefix="cccd-mont-") as scratch:
-        log = Path(scratch) / "uart0.log"
-        with subprocess.Popen(
-            [sys.argv[1], "--uart-log", str(log)],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        ) as vp:
-            try:
-                content = wait_for_result(log, vp, monotonic() + 720)
-                sys.stdout.buffer.write(content)
-            finally:
-                if vp.poll() is None:
-                    vp.terminate()
-                _, errors = vp.communicate(timeout=5)
-                if errors:
-                    sys.stderr.buffer.write(errors)
+def main(argv: list[str] | None = None) -> int:
+    vp_bin, fw_bin, _ = parse_test_args(
+        "montgomery", "Montgomery self-test on cccd-vp", argv
+    )
 
-            if vp.returncode != 0:
-                raise AssertionError(f"VP exited with code {vp.returncode}")
+    with VpProcess(vp_bin, fw_bin, prefix="cccd-mont-") as vp:
+        content = wait_for_result(vp, monotonic() + 720.0)
+        sys.stdout.buffer.write(content)
+        _, errors = vp.stop(expect_ok=True)
+        if errors:
+            sys.stderr.buffer.write(errors)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

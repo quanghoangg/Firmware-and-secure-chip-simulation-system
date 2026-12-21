@@ -4,7 +4,7 @@ cccd là SoC RV32 với Ibex, TL-UL, Boot ROM, flash, SRAM và các IP dual-UART
 
 ## Build và chạy
 
-Toàn bộ RTL IP cần thiết (Ibex, TL-UL, UART, AES, HMAC, KMAC, `entropy_src`, CSRNG, EDN, `flash_ctrl`, OTBN, `modexp`, `prim`/`support`) đã được vendor trực tiếp vào `hw/ip/<tên_ip>/rtl/` (giữ nguyên tên tệp gốc), cùng `vp/rtl/uartdpi.sv` và `cmake/cccd-rtl.cmake` — hoàn toàn tự chứa trong repo, không phụ thuộc submodule hay thư viện ngoài. Kiến trúc build tách hoàn toàn phần mô phỏng **VP** (`vp/`) khỏi phần **SDK firmware** (`sw/`, `sw/example/*`):
+Toàn bộ RTL IP cần thiết (Ibex, TL-UL, UART, AES, HMAC, KMAC, `entropy_src`, CSRNG, EDN, `flash_ctrl`, OTBN, `modexp`, `prim`/`support`) đã được vendor trực tiếp vào `hw/ip/<tên_ip>/rtl/` (giữ nguyên tên tệp gốc), khai báo tập trung qua `hw/soc_rtl.cmake` (cùng `cmake/cccd-rtl.cmake`, có thể ghi đè bằng `-DCCCD_SOC_RTL_CMAKE=...` khi hoán đổi SoC/RTL), và cấu hình bản đồ bộ nhớ/clock/UART từ nguồn duy nhất `soc/soc_config.json` (`soc/sync_soc_config.py`) — hoàn toàn tự chứa trong repo, không phụ thuộc submodule hay thư viện ngoài. Kiến trúc build tách hoàn toàn 100% phần mô phỏng **VP** (`vp/`) khỏi phần **SDK firmware** (`sw/`, `sw/example/*`):
 
 - **Build VP (`vp/`)**: cần CMake 3.24+, Ninja, Python 3, trình biên dịch C++17, Verilator (đã kiểm tra với Verilator 5.048), LLVM hỗ trợ RISC-V (`clang`, `ld.lld`) và `llvm-objcopy` hoặc GNU `objcopy`. VP tự build và nhúng Boot ROM của riêng nó từ `vp/boot_rom/` cùng khóa công khai tĩnh `vp/boot_key.h` (không cần khóa riêng).
 - **Build firmware (`sw/example/<name>/`)**: **không phụ thuộc Verilator hay trình biên dịch C++ host** — chỉ cần CMake 3.24+, Ninja, Python 3 (stdlib, không cần `pyserial`), LLVM RISC-V (`clang`, `ld.lld`, `llvm-objcopy`/`objcopy`), và `openssl` khi bật Secure Boot.
@@ -120,7 +120,7 @@ Image firmware nằm ở `build/sw/<name>.bin` (hoặc `build/secure-boot/sw/<na
 
 ### Giao thức CCCD UART Bootloader v1
 
-Boot ROM (`vp/boot_rom/boot_rom.c`, `vp/boot_rom/uart_boot.c`, xây dựng trên lớp CMSIS tự chứa `vp/boot_rom/arch/`) không phụ thuộc SDK `sw/` hay HAL. Sau reset, Boot ROM đọc chân phần cứng `BOOT_CTRL->STATUS.BOOT_MODE` (`0x4000_C000`) và kiểm tra word đầu tại `0x2000_0080`:
+Boot ROM (`vp/boot_rom/boot_rom.c`, `boot_flash.{h,c}`, `boot_uart.{h,c}`, `uart_boot.{h,c}`, xây dựng trên lớp CMSIS tự chứa `vp/boot_rom/arch/` với linker template `rom.ld.in`) không phụ thuộc SDK `sw/` hay HAL. Sau reset, Boot ROM đọc chân phần cứng `BOOT_CTRL->STATUS.BOOT_MODE` (`0x4000_C000`) và kiểm tra word đầu tại `0x2000_0080`:
 
 - Nếu `BOOT_MODE == 1` hoặc Flash trống (`0xFFFFFFFF`), Boot ROM vào chế độ nạp trên `UART0`:
   1. Khởi tạo `flash_ctrl`, bật tạm quyền đọc/ghi/xóa trên region 0 (không khóa `REGWEN`), cấu hình `UART0` ở `115200 8N1` cho khung nhị phân và phát `CCCD_BOOT_READY\r\n` ra **`UART1`**.
@@ -172,9 +172,45 @@ Tại dấu nhắc `cccd>`, gõ `help`, `echo Xin chao`, `clear` hoặc `info` r
 
 ## Kiểm tra
 
-Do `vp/` và `sw/example/*` đã tách độc lập, việc kiểm tra gồm các bước sau:
+### 1. Chạy toàn bộ bộ kiểm thử hồi quy tự động (`vp/tests/run_all.py`)
 
-1. **Build kiểm tra VP và Boot ROM** (chỉ build không chạy mô phỏng, cả cấu hình thường và Secure Boot):
+Từ thư mục gốc repo (sau `source opentitan_env.sh` nếu dùng bản cài Verilator cục bộ):
+
+```sh
+python3 vp/tests/run_all.py
+```
+
+`vp/tests/run_all.py` tự động thực hiện trọn bộ kiểm thử:
+
+1. Kiểm tra đồng bộ cấu hình SoC (`python3 soc/sync_soc_config.py --check`).
+2. Tự build `cccd-vp` (cả bản thường lẫn `build-secure-boot`) và các firmware mẫu còn thiếu qua CMake presets (dùng `--no-build` để chạy lại ngay trên binary đã build sẵn, hoặc `--rebuild` để ép build lại).
+3. Chạy lần lượt toàn bộ kịch bản kiểm thử và báo `PASS`/`FAIL` cho từng bài:
+   - **Normal**: `iso14443` (kèm kiểm tra FDT chuẩn 1172/1236 chu kỳ), `dual_interface` (`--iso --nfc`), `iso7816_contact`, `uart_echo`, `sha256`, `montgomery`.
+   - **Secure Boot** (xác minh `SECURE_BOOT_OK`): `iso14443`, `dual_interface`, `iso7816_contact`.
+
+Có thể chạy lẻ từng script trong `vp/tests/` (dùng chung harness `vp/tests/vp_harness.py`; mặc định tự tìm binary ở thư mục build chuẩn, hoặc truyền `--secure-boot`, `--vp`, `--firmware`, hay 2 tham số vị trí `<cccd-vp> <fw.bin>`):
+
+```sh
+python3 vp/tests/uart_echo.py
+python3 vp/tests/sha256.py
+python3 vp/tests/montgomery.py
+python3 vp/tests/iso7816_contact.py
+python3 vp/tests/iso14443.py
+python3 vp/tests/dual_interface.py
+python3 vp/tests/iso14443.py --secure-boot
+```
+
+### 2. Kiểm tra thủ công từng thành phần (VP, firmware và nạp UART0)
+
+Do `vp/` và `sw/example/*` tách độc lập 100%, có thể kiểm tra riêng từng lớp:
+
+1. **Kiểm tra đồng bộ bản đồ bộ nhớ SoC**:
+
+```sh
+python3 soc/sync_soc_config.py --check
+```
+
+2. **Build kiểm tra VP và Boot ROM** (chỉ build không chạy mô phỏng, cả cấu hình thường và Secure Boot):
 
 ```sh
 cd vp
@@ -182,7 +218,7 @@ cmake --preset ninja && cmake --build --preset build --target cccd-vp
 cmake --preset ninja-secure-boot && cmake --build --preset build-secure-boot --target cccd-vp
 ```
 
-2. **Build kiểm tra các example** (cả `build` và `build-secure-boot`, không cần Verilator):
+3. **Build kiểm tra các example** (cả `build` và `build-secure-boot`, không cần Verilator):
 
 ```sh
 cd sw/example/uart_echo
@@ -190,7 +226,7 @@ cmake --workflow --preset build
 cmake --workflow --preset build-secure-boot
 ```
 
-3. **Kiểm tra nạp UART0 và chạy trên VP / phần cứng thật**:
+4. **Kiểm tra nạp UART0 và chạy trên VP / phần cứng thật**:
    - Chạy VP (`cd vp && cmake --workflow --preset build` hoặc `build-secure-boot`), mở `miniterm /dev/pts/Y 115200 --raw` (UART1), gõ `r` + Enter tại `vp:>> `, rồi nạp qua UART0 bằng `cmake -E env CCCD_UART_PORT=/dev/pts/X cmake --build --preset build --target flash` (hoặc `build-secure-boot`) và gõ `reset` tại `vp:>> `.
    - Quan sát đầu ra trong `vp/build/uart1.log` (hoặc `vp/build/secure-boot/uart1.log`) và tương tác qua `miniterm` / `screen` trên `/dev/pts/Y`.
    - Với Secure Boot, kiểm tra chuỗi `SECURE_BOOT_OK` lần boot đầu, `SECURE_BOOT_FAST_OK` ở các lần `reset` tiếp theo, và thử nạp image bị sửa đổi qua UART0 để xác nhận `SECURE_BOOT_FAIL` (xem mục **Secure boot** bên dưới).
@@ -262,7 +298,7 @@ AES nhận entropy từ EDN. Firmware cần khởi tạo chuỗi entropy_src, CS
 
 ## KMAC và hệ thống entropy
 
-Các khối được nối vào cùng bus TL-UL và dùng chung clock/reset của SoC. Bản đồ địa chỉ được khai báo tĩnh trong `hw/rtl/cccd_soc_pkg.sv` (RTL) và `sw/arch/include/cccd_memmap.h` (SDK firmware, được include sẵn qua `cccd.h`).
+Các khối được nối vào cùng bus TL-UL và dùng chung clock/reset của SoC. Bản đồ địa chỉ được quản lý tập trung tại `soc/soc_config.json` và đồng bộ/kiểm tra qua `soc/sync_soc_config.py` sang `hw/rtl/cccd_soc_pkg.sv` (RTL), `sw/arch/include/cccd_memmap.h` (SDK firmware, include sẵn qua `cccd.h`) và `vp/boot_rom/arch/include/cccd_memmap.h` (Boot ROM độc lập).
 
 | Khối | Địa chỉ cơ sở | Kích thước | Macro trong `cccd.h` | Header thanh ghi |
 | --- | --- | --- | --- | --- |
@@ -521,17 +557,21 @@ Sau khi đã build `cccd-vp` và các firmware ở bước trên, có thể ch�
 ./vp/build/cccd-vp --run --iso --nfc \
   --flash sw/example/dual_interface/build/sw/dual_interface.bin
 
-# Script hồi quy tự động (kiểm tra cả banner UART1 và toàn bộ mốc log đầu đọc)
+# Chạy toàn bộ bộ hồi quy (normal + secure-boot)
+python3 vp/tests/run_all.py
+
+# Script hồi quy tự động (hỗ trợ chạy không tham số, --secure-boot, hoặc <cccd-vp> <fw.bin>)
 python3 vp/tests/iso14443.py vp/build/cccd-vp \
   sw/example/iso14443_contactless/build/sw/iso14443_contactless.bin
 python3 vp/tests/dual_interface.py vp/build/cccd-vp \
   sw/example/dual_interface/build/sw/dual_interface.bin
+python3 vp/tests/iso7816_contact.py vp/build/cccd-vp \
+  sw/example/iso7816_contact/build/sw/iso7816_contact.bin
 
 # Kiểm thử tự động với Secure Boot (VP build-secure-boot + firmware .signed.bin)
-python3 vp/tests/iso14443.py vp/build/secure-boot/cccd-vp \
-  sw/example/iso14443_contactless/build/secure-boot/sw/iso14443_contactless.signed.bin
-python3 vp/tests/dual_interface.py vp/build/secure-boot/cccd-vp \
-  sw/example/dual_interface/build/secure-boot/sw/dual_interface.signed.bin
+python3 vp/tests/iso14443.py --secure-boot
+python3 vp/tests/dual_interface.py --secure-boot
+python3 vp/tests/iso7816_contact.py --secure-boot
 ```
 
 ## Ví dụ flash_ctrl
@@ -556,7 +596,7 @@ Tại dấu nhắc `flash>`, nhấn Enter để chạy demo. Kết quả xuất 
 
 ## Secure boot
 
-Khi bật `CCCD_SECURE_BOOT=ON` ở `vp/`, Boot ROM (`vp/boot_rom/boot_rom.c` + `vp/boot_rom/uart_boot.c` + `vp/boot_rom/secure_boot.c`) chạy chu trình **Fast Verified Boot (ECDSA-P256)** mỗi lần khởi động bình thường (`reset` với `BOOT_MODE == 0`), toàn bộ log trạng thái in ra **`UART1`**:
+Khi bật `CCCD_SECURE_BOOT=ON` ở `vp/`, Boot ROM (`vp/boot_rom/boot_rom.c`, `boot_flash.{h,c}`, `boot_uart.{h,c}`, `uart_boot.{h,c}`, `boot_ecdsa_p256.{h,c}` và `secure_boot.{h,c}`) chạy chu trình **Fast Verified Boot (ECDSA-P256)** mỗi lần khởi động bình thường (`reset` với `BOOT_MODE == 0`), toàn bộ log trạng thái in ra **`UART1`**:
 
 1. Kiểm tra manifest tại `0x2000f800` (magic `"CCCD"`, phiên bản `1`, điểm vào `0x80`, kích thước căn 4 byte và không tràn sang trang manifest).
 2. Kiểm tra cờ **`VERIFIED`** gồm 2 word (`"VERI"`, `"FIED"`) tại offset `0xF880` (căn 64 byte trong trang manifest):
@@ -664,7 +704,7 @@ Theo dõi kết quả qua `miniterm /dev/pts/Y 115200 --raw` (UART1) hoặc `tai
 
 `sw/` được tổ chức theo kiến trúc SDK kiểu STM32 hoàn toàn độc lập (target CMake `cccd_sdk`), không dùng bất kỳ thư viện OpenTitan DIF/MMIO nào:
 
-- **`sw/arch/` (`cccd_arch`)**: lớp CMSIS tĩnh gồm [cccd_types.h](sw/arch/include/cccd_types.h) (`__IO`/`__I`/`__O`, helper bit-field, `CCCD_MUBI4_*`), [cccd_memmap.h](sw/arch/include/cccd_memmap.h), [cccd.h](sw/arch/include/cccd.h), 12 header cấu trúc thanh ghi trong `sw/arch/include/regs/` (kiểm tra offset bằng `_Static_assert`), mã khởi động `sw/arch/startup/` (`startup_cccd.S`, `system_cccd.c`) và các linker script tĩnh `sw/arch/ld/` (`flash.ld`, `flash_signed.ld`, `flash_32k.ld`).
+- **`sw/arch/` (`cccd_arch`)**: lớp CMSIS gồm [cccd_types.h](sw/arch/include/cccd_types.h) (`__IO`/`__I`/`__O`, helper bit-field, `CCCD_MUBI4_*`), [cccd_memmap.h](sw/arch/include/cccd_memmap.h) và `sw/arch/soc_config.cmake` (đồng bộ từ `soc/soc_config.json`), [cccd.h](sw/arch/include/cccd.h), 12 header cấu trúc thanh ghi trong `sw/arch/include/regs/` (kiểm tra offset bằng `_Static_assert`), mã khởi động `sw/arch/startup/` (`startup_cccd.S`, `system_cccd.c`) và linker template `sw/arch/ld/flash.ld.in` (tự sinh cho cấu hình flash chuẩn/signed/32 KiB).
 - **`sw/drivers/hal/` (`cccd_hal`)**: driver ngoại vi viết trực tiếp trên struct CMSIS của `sw/arch/`, dùng handle có trường `Instance` chứa địa chỉ IP và các hàm `HAL_*` polling trả `HAL_OK`, `HAL_ERROR` hoặc `HAL_TIMEOUT`. Header công khai nằm trong `sw/drivers/hal/include/`.
 - **`sw/middleware/` (`cccd_middleware`)**: các module mật mã và giao thức tầng cao xây dựng trên HAL ([ECDSA-P256](sw/middleware/include/cccd_ecdsa_p256.h), [ISO 7816 T=0](sw/middleware/include/cccd_iso7816_t0.h), [ISO 14443A T=CL](sw/middleware/include/cccd_iso14443_tcl.h), [APDU dùng chung](sw/middleware/include/cccd_apdu.h)).
 
@@ -677,8 +717,9 @@ Theo dõi kết quả qua `miniterm /dev/pts/Y 115200 --raw` (UART1) hoặc `tai
 | [Entropy source](sw/drivers/hal/include/cccd_hal_entropy_src.h) | Bật bộ điều hòa và chọn đường cấp seed cho CSRNG hoặc đọc seed 384 bit qua MMIO |
 | [CSRNG](sw/drivers/hal/include/cccd_hal_csrng.h) | Bật CSRNG, khởi tạo, reseed, sinh dữ liệu và giải phóng instance phần mềm |
 | [EDN](sw/drivers/hal/include/cccd_hal_edn.h) | Cấu hình auto-request, số block mỗi lệnh Generate và chu kỳ reseed |
+| [RNG](sw/drivers/hal/include/cccd_hal_rng.h) | Facade gọn (`cccd_hal_rng.{h,c}`) bọc `ENTROPY_SRC + CSRNG` qua `HAL_RNG_Init()` / `HAL_RNG_GenerateBytes()` cho ứng dụng và applet |
 | [Flash](sw/drivers/hal/include/cccd_hal_flash.h) | Khởi tạo controller, cấu hình quyền vùng dữ liệu, xóa trang 2 KiB, ghi và đọc word 32 bit qua FIFO |
-| [ISO 7816](sw/drivers/hal/include/cccd_hal_iso7816.h) | Đọc/ghi byte contact ISO 7816 và kiểm tra trạng thái ATR (kèm middleware [T=0](sw/middleware/include/cccd_iso7816_t0.h)) |
+| [ISO 7816](sw/drivers/hal/include/cccd_hal_iso7816.h) | Đọc/ghi byte contact ISO 7816, kiểm tra ATR và `HAL_ISO7816_HasRxByte()` polling không chặn (kèm middleware [T=0](sw/middleware/include/cccd_iso7816_t0.h) và cầu nối T=0↔APDU) |
 | [ISO 14443A](sw/drivers/hal/include/cccd_hal_iso14443.h) | Cấu hình ATQA/SAK/UID (4B/7B), theo dõi trạng thái RF/Layer 3 và nhận/phát khung ISO 14443A (kèm middleware [T=CL](sw/middleware/include/cccd_iso14443_tcl.h) và [APDU dùng chung](sw/middleware/include/cccd_apdu.h)) |
 | [Montgomery](sw/drivers/hal/include/cccd_hal_mont.h) | Lũy thừa modulo `HAL_MONT_ModExp()` (`modexp`) và nhân Montgomery 256-bit 153 chu kỳ `HAL_MONT_Mul256*()` (kèm middleware [ECDSA-P256](sw/middleware/include/cccd_ecdsa_p256.h)) |
 | [OTBN](sw/drivers/hal/include/cccd_hal_otbn.h) | Nạp IMEM, đọc/ghi DMEM và chạy chương trình OTBN qua polling |
@@ -687,10 +728,15 @@ Theo dõi kết quả qua `miniterm /dev/pts/Y 115200 --raw` (UART1) hoặc `tai
 
 ## Mã nguồn và môi trường
 
-- `hw/` chứa RTL ghép nối SoC (`hw/rtl/cccd_top.sv`, `hw/rtl/cccd_soc_pkg.sv` tĩnh, `hw/rtl/cccd_iso7816.sv`, `hw/rtl/cccd_iso14443*.sv`, `hw/rtl/cccd_mont*.sv`) và toàn bộ RTL của các IP đã vendor trong `hw/ip/<name>/rtl/` (giữ nguyên tên tệp gốc: `prim`, `prim_generic`, `tlul`, `ibex`, `uart`, `aes`, `hmac`, `kmac`, `entropy_src`, `csrng`, `edn`, `flash_ctrl`, `otbn`, `modexp`, `support`).
-- `sw/` là SDK firmware độc lập (`cccd_sdk`): kiến trúc CMSIS & startup/linker tĩnh (`sw/arch/`), driver HAL (`sw/drivers/hal/`), middleware (`sw/middleware/`), công cụ host (`sw/tools/flash_uart.py`, `sw/tools/sign_fw.py`), khóa dev mặc định (`sw/boot_dev_key.pem`) và các firmware mẫu (`sw/example/`).
-- `vp/` là dự án CMake hoàn toàn độc lập với `sw/` (`vp/CMakeLists.txt`, `vp/CMakePresets.json`): chứa toàn bộ mã nguồn Boot ROM tự chứa bên trong `vp/boot_rom/` (`arch/` với struct CMSIS + `startup_rom.S` + `rom.ld` tĩnh, `boot_rom.c`, `uart_boot.{h,c}`, `secure_boot.{h,c}`, `bin_to_vmem.py`), khóa công khai tĩnh `vp/boot_key.h`, trình mô phỏng `cccd-vp`, và `vp/rtl/uartdpi.sv` nối 2 PTY Linux (`uart0` nạp bootloader + `vp/build/uart0.log`, `uart1` console + `vp/build/uart1.log`). Khi hàng đợi PTY đầy, tệp log vẫn nhận toàn bộ đầu ra UART.
-- `cmake/` chứa `riscv-toolchain.cmake` (LLVM cho RV32), `cccd-example.cmake` (build firmware và target `flash` không phụ thuộc VP) và `cccd-rtl.cmake` (tập hợp gói, nguồn và tệp lint RTL từ `hw/ip/` dành cho `vp/`).
+- `soc/` là nguồn chân lý duy nhất cho cấu hình SoC: `soc/soc_config.json` (clock, baudrate, ROM/SRAM/Flash, bảng địa chỉ ngoại vi) và `soc/sync_soc_config.py` (chạy `python3 soc/sync_soc_config.py` để tái sinh độc lập các tệp `cccd_memmap.h` và `soc_config.cmake` cho `sw/` và `vp/`, hoặc `--check` để kiểm tra không lệch với `hw/rtl/cccd_soc_pkg.sv`).
+- `hw/` chứa danh sách RTL SoC `hw/soc_rtl.cmake` (chọn bởi VP qua `-DCCCD_SOC_RTL_CMAKE=...`), RTL ghép nối SoC (`hw/rtl/cccd_top.sv`, `hw/rtl/cccd_soc_pkg.sv`, `hw/rtl/cccd_iso7816.sv`, `hw/rtl/cccd_iso14443*.sv`, `hw/rtl/cccd_mont*.sv`) và toàn bộ RTL của các IP đã vendor trong `hw/ip/<name>/rtl/` (giữ nguyên tên tệp gốc: `prim`, `prim_generic`, `tlul`, `ibex`, `uart`, `aes`, `hmac`, `kmac`, `entropy_src`, `csrng`, `edn`, `flash_ctrl`, `otbn`, `modexp`, `support`).
+- `sw/` là SDK firmware **độc lập 100% với `vp/`** (`cccd_sdk`): kiến trúc CMSIS, `sw/arch/soc_config.cmake`, startup và linker template `sw/arch/ld/flash.ld.in`, driver HAL (`sw/drivers/hal/`, gồm cả `cccd_hal_rng.{h,c}` và `HAL_ISO7816_HasRxByte()`), middleware (`sw/middleware/`), công cụ host (`sw/tools/flash_uart.py`, `sw/tools/sign_fw.py`), khóa dev mặc định (`sw/boot_dev_key.pem`) và các firmware mẫu (`sw/example/`).
+- `vp/` là dự án CMake **độc lập 100% với `sw/`** (`vp/CMakeLists.txt`, `vp/CMakePresets.json`, `vp/soc_config.cmake`):
+  - **Seam RTL (`vp/rtl/`)**: `vp_top.sv` cố định theo Pin Contract (`clk`, `rst`, `uart0/1`, `card_*`, `rf_*`) gắn `uartdpi.sv`, tách biệt khỏi `soc_wrapper.sv` (adapter bọc `cccd_top`, flash/ROM loader và nguồn nhiễu RNG — chỉ cần thay `soc_wrapper.sv` + `-DCCCD_SOC_RTL_CMAKE=...` khi đổi SoC).
+  - **Boot ROM tự chứa (`vp/boot_rom/`)**: tách theo trách nhiệm gồm `boot_rom.c`, `boot_flash.{h,c}`, `boot_uart.{h,c}`, `uart_boot.{h,c}`, `boot_ecdsa_p256.{h,c}` (chỉ biên dịch khi `CCCD_SECURE_BOOT=ON`), `secure_boot.{h,c}`, `bin_to_vmem.py`, cùng lớp CMSIS riêng `vp/boot_rom/arch/` (`cccd_memmap.h`, `soc_config.cmake`, `startup_rom.S`, linker template `rom.ld.in`) và khóa công khai `vp/boot_key.h`.
+  - **Host VP (`vp/src/`)**: tách module gồm `main.cpp` (CLI + vòng lặp mô phỏng `VpRunner`), `vp_console.{h,cpp}` (vòng đời TTY/stdin và phân tích lệnh `vp:>>`), `uart_pty.cpp` (2 PTY Linux `uart0`/`uart1` kèm log flush độc lập), `iso7816_reader.{h,cpp}`, `iso14443_phy.{h,cpp}` (RF PHY Modified Miller/Manchester/CRC_A/FDT 1172/1236) và `iso14443_reader.{h,cpp}` (kịch bản kiểm thử Layer 2/3/4).
+  - **Bộ kiểm thử hồi quy (`vp/tests/`)**: `vp_harness.py` (harness dùng chung), `run_all.py` (chạy toàn bộ normal + secure-boot) và các script độc lập `uart_echo.py`, `sha256.py`, `montgomery.py`, `iso7816_contact.py`, `iso14443.py`, `dual_interface.py`.
+- `cmake/` chứa `riscv-toolchain.cmake` (LLVM cho RV32), `cccd-example.cmake` (build firmware và target `flash` không phụ thuộc VP) và `cccd-rtl.cmake` (tập hợp gói, nguồn và tệp lint RTL từ `hw/ip/` được include bởi `hw/soc_rtl.cmake`).
 
 Khi công cụ nằm ở thư mục riêng, thêm các thư mục `bin/` vào `PATH` trước khi chạy workflow, hoặc truyền đường dẫn vào CMake:
 

@@ -6,21 +6,10 @@
 #include "cccd_hal_entropy_src.h"
 #include "cccd_hal_kmac.h"
 #include "cccd_hal_uart.h"
+#include "vectors.h"
 
 enum {
   kLineCapacity = 256,
-  kTagBytes = 32,
-};
-
-// NIST KMAC128 example with empty customization and a 256-bit output.
-static const uint8_t kTestMessage[] = {0x00, 0x01, 0x02, 0x03};
-static const uint8_t kDemoKey[] = {
-    0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4a, 0x4b, 0x4c, 0x4d, 0x4e, 0x4f,
-    0x50, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5a, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f,
-};
-static const uint8_t kTestTag[] = {
-    0xe5, 0x78, 0x0b, 0x0d, 0x3e, 0xa6, 0xf7, 0xd3, 0xa4, 0x29, 0xc5, 0x70, 0x6a, 0xa4, 0x3a, 0x00,
-    0xfa, 0xdb, 0xd7, 0xd4, 0x96, 0x28, 0x83, 0x9e, 0x31, 0x87, 0x24, 0x3f, 0x45, 0x6e, 0xe1, 0x4e,
 };
 
 typedef enum {
@@ -44,6 +33,36 @@ static HAL_StatusTypeDef write_text(const UART_HandleTypeDef *uart,
   return HAL_UART_Transmit(uart, (const uint8_t *)text, length);
 }
 
+static bool consume_escape(uint8_t byte, InputState *input) {
+  if (byte == 0x1b) {
+    *input = kInputEscape;
+    return true;
+  }
+  if (*input == kInputEscape) {
+    *input = (byte == '[' || byte == 'O') ? kInputEscapeSequence : kInputText;
+    return true;
+  }
+  if (*input == kInputEscapeSequence) {
+    if (byte >= 0x40 && byte <= 0x7e) {
+      *input = kInputText;
+    }
+    return true;
+  }
+  return false;
+}
+
+static HAL_StatusTypeDef erase_utf8_char(const UART_HandleTypeDef *uart,
+                                         const uint8_t *line, size_t *length) {
+  if (*length == 0) {
+    return HAL_OK;
+  }
+  // Remove the last UTF-8 code point, including its continuation bytes.
+  do {
+    --*length;
+  } while (*length > 0 && (line[*length] & 0xc0u) == 0x80u);
+  return write_text(uart, "\b \b");
+}
+
 static LineResult read_line(const UART_HandleTypeDef *uart, uint8_t *line,
                             size_t *length, bool *skip_lf) {
   *length = 0;
@@ -64,40 +83,28 @@ static LineResult read_line(const UART_HandleTypeDef *uart, uint8_t *line,
       return too_long ? kLineTooLong : kLineReady;
     }
     // Discard the remainder of an overlong line so its prefix does not reach the MAC engine.
-    if (too_long) {
+    if (too_long || consume_escape(byte, &input)) {
       continue;
     }
-    if (byte == 0x1b) {
-      input = kInputEscape;
-    } else if (input == kInputEscape) {
-      input = byte == '[' || byte == 'O' ? kInputEscapeSequence : kInputText;
-    } else if (input == kInputEscapeSequence) {
-      if (byte >= 0x40 && byte <= 0x7e) {
-        input = kInputText;
+    if (byte == '\b' || byte == 0x7f) {
+      if (erase_utf8_char(uart, line, length) != HAL_OK) {
+        return kLineUartError;
       }
-    } else if (byte == '\b' || byte == 0x7f) {
-      if (*length > 0) {
-        // Remove the last UTF-8 code point, including its continuation bytes.
-        do {
-          --*length;
-        } while (*length > 0 && (line[*length] & 0xc0u) == 0x80u);
-        if (write_text(uart, "\b \b") != HAL_OK) {
-          return kLineUartError;
-        }
+      continue;
+    }
+    if (byte < ' ' && byte != '\t') {
+      continue;
+    }
+    if (*length == kLineCapacity) {
+      too_long = true;
+      if (write_text(uart, "\a") != HAL_OK) {
+        return kLineUartError;
       }
-    } else if (byte >= ' ' || byte == '\t') {
-      if (*length == kLineCapacity) {
-        too_long = true;
-        if (write_text(uart, "\a") != HAL_OK) {
-          return kLineUartError;
-        }
-      } else {
-        line[*length] = byte;
-        ++*length;
-        if (HAL_UART_Transmit(uart, &byte, 1) != HAL_OK) {
-          return kLineUartError;
-        }
-      }
+      continue;
+    }
+    line[(*length)++] = byte;
+    if (HAL_UART_Transmit(uart, &byte, 1) != HAL_OK) {
+      return kLineUartError;
     }
   }
   return kLineUartError;
