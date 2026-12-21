@@ -1,20 +1,15 @@
-#include <cctype>
-#include <cerrno>
 #include <charconv>
 #include <csignal>
 #include <cstdint>
-#include <fcntl.h>
 #include <iostream>
-#include <poll.h>
 #include <string>
 #include <string_view>
-#include <sys/stat.h>
-#include <unistd.h>
 
 #include "Vvp_top.h"
 #include "Vvp_top__Dpi.h"
 #include "iso14443_reader.h"
 #include "iso7816_reader.h"
+#include "vp_console.h"
 
 extern "C" {
 bool cccd_uart0_rx_pending(void);
@@ -34,6 +29,11 @@ void cccd_uart0_set_rx_enabled(bool enabled);
 
 namespace {
 
+constexpr std::uint64_t kResetCycles = 8;
+constexpr std::uint64_t kConsolePollInterval = 2048;
+constexpr std::uint64_t kUart0PollInterval = 1024;
+constexpr int kPausedPollMs = 50;
+
 volatile std::sig_atomic_t stop_requested = 0;
 
 void Stop(int) { stop_requested = 1; }
@@ -49,109 +49,9 @@ struct Options {
 };
 
 void PrintUsage(std::ostream &out) {
-  out << "Usage: cccd-vp [--run] [--iso] [--nfc] [--flash FW.bin] [--uart-log FILE] [--uart0-log FILE] [--cycles COUNT]\n";
+  out << "Usage: cccd-vp [--run] [--iso] [--nfc] [--flash FW.bin]"
+         " [--uart-log FILE] [--uart0-log FILE] [--cycles COUNT]\n";
 }
-
-void PrintPrompt() {
-  std::cout << "vp:>> " << std::flush;
-}
-
-void PrintHelp() {
-  std::cout << "Commands:\n"
-            << "  r, run     Start or resume simulation\n"
-            << "  p, pause   Pause simulation\n"
-            << "  reset      Reset chip for normal flash boot (boot_mode=0)\n"
-            << "  boot       Reset chip into UART0 bootloader (boot_mode=1)\n"
-            << "  iso        Start built-in ISO 7816-3 contact reader test\n"
-            << "  nfc        Start built-in ISO 14443A contactless reader test\n"
-            << "  s, status  Show simulation state, cycle count, rst_ni, boot_mode, iso, and nfc\n"
-            << "  h, help    Show this help message\n"
-            << "  q, quit    Exit simulator\n";
-}
-
-std::string NormalizeCommand(std::string_view raw) {
-  std::size_t start = 0;
-  while (start < raw.size() &&
-         std::isspace(static_cast<unsigned char>(raw[start])) != 0) {
-    ++start;
-  }
-  std::size_t end = raw.size();
-  while (end > start &&
-         std::isspace(static_cast<unsigned char>(raw[end - 1])) != 0) {
-    --end;
-  }
-  std::string result;
-  result.reserve(end - start);
-  for (std::size_t i = start; i < end; ++i) {
-    result.push_back(
-        static_cast<char>(std::tolower(static_cast<unsigned char>(raw[i]))));
-  }
-  return result;
-}
-
-int TryOpenControllingTty() {
-  int fd = -1;
-  do {
-    fd = open("/dev/tty", O_RDONLY | O_CLOEXEC);
-  } while (fd < 0 && errno == EINTR);
-  return fd;
-}
-
-int OpenConsoleFd(bool &owns_fd) {
-  owns_fd = false;
-  if (isatty(STDIN_FILENO) != 0) {
-    return STDIN_FILENO;
-  }
-
-  bool try_tty = false;
-  struct stat st {};
-  if (fstat(STDIN_FILENO, &st) != 0) {
-    try_tty = true;
-  } else if (S_ISCHR(st.st_mode)) {
-    // Non-TTY character device such as /dev/null (e.g. under cmake --workflow).
-    try_tty = true;
-  } else if (S_ISFIFO(st.st_mode) || S_ISSOCK(st.st_mode)) {
-    pollfd pfd{};
-    pfd.fd = STDIN_FILENO;
-    pfd.events = POLLIN;
-    int ready = 0;
-    do {
-      ready = poll(&pfd, 1, 0);
-    } while (ready < 0 && errno == EINTR);
-    if (ready > 0 && (pfd.revents & POLLIN) == 0 &&
-        (pfd.revents & (POLLHUP | POLLERR | POLLNVAL)) != 0) {
-      try_tty = true;
-    }
-  }
-
-  if (try_tty) {
-    const int tty_fd = TryOpenControllingTty();
-    if (tty_fd >= 0) {
-      owns_fd = true;
-      return tty_fd;
-    }
-  }
-  return STDIN_FILENO;
-}
-
-struct ConsoleHandle {
-  int fd = STDIN_FILENO;
-  bool owned = false;
-
-  void Reset(int new_fd, bool new_owned) {
-    if (owned && fd >= 0) {
-      close(fd);
-    }
-    fd = new_fd;
-    owned = new_owned;
-  }
-
-  ~ConsoleHandle() {
-    if (owned && fd >= 0) {
-      close(fd);
-    }
-  }
-};
 
 bool ParseOptions(int argc, char **argv, Options &options) {
   for (int i = 1; i < argc; ++i) {
@@ -179,7 +79,8 @@ bool ParseOptions(int argc, char **argv, Options &options) {
     } else if (option == "--uart0-log") {
       options.uart0_log = value;
     } else if (option == "--cycles") {
-      const auto parsed = std::from_chars(value.begin(), value.end(), options.cycles);
+      const auto parsed =
+          std::from_chars(value.begin(), value.end(), options.cycles);
       if (parsed.ec != std::errc{} || parsed.ptr != value.end()) {
         return false;
       }
@@ -189,6 +90,306 @@ bool ParseOptions(int argc, char **argv, Options &options) {
   }
   return true;
 }
+
+int LoadFlashImage(const std::string &path) {
+  const svScope scope = svGetScopeFromName("TOP.vp_top.u_soc");
+  if (scope == nullptr) {
+    std::cerr << "Cannot locate the flash loader in vp_top.u_soc\n";
+    return 1;
+  }
+  svSetScope(scope);
+
+  if (!cccd_load_flash(path.c_str())) {
+    std::cerr << "Cannot load flash image (unreadable, empty or oversized): "
+              << path << '\n';
+    return 2;
+  }
+  return 0;
+}
+
+void ResetIsoPins(Vvp_top &top) {
+  top.card_clk_i = 0;
+  top.card_rst_ni = 0;
+  top.reader_drive_low_i = 0;
+  top.eval();
+}
+
+void ResetNfcPins(Vvp_top &top) {
+  top.rf_clk_i = 0;
+  top.rf_field_i = 0;
+  top.rf_rx_i = 1;
+  top.eval();
+}
+
+class VpRunner {
+ public:
+  VpRunner(VerilatedContext &context, Vvp_top &top, const Options &options)
+      : context_(context),
+        top_(top),
+        options_(options),
+        running_(options.auto_run),
+        iso_active_(options.iso),
+        nfc_pending_(options.nfc && options.iso),
+        nfc_active_(options.nfc && !options.iso),
+        iso_exit_on_done_(options.iso && !options.nfc),
+        nfc_exit_on_done_(options.nfc) {
+    cccd_uart0_set_rx_enabled(false);
+  }
+
+  int Run() {
+    auto dispatch = [this](VpConsole::Command cmd, std::string_view raw) {
+      HandleCommand(cmd, raw);
+    };
+
+    if (!running_) {
+      std::cout << "Type 'r' + Enter to run, 'h' for help.\n";
+      VpConsole::PrintPrompt();
+    }
+
+    while (!stop_requested && !context_.gotFinish()) {
+      if (!running_) {
+        console_.Poll(kPausedPollMs, running_, stop_requested, dispatch);
+        continue;
+      }
+      if (console_.IsOpen() && (cycle_ % kConsolePollInterval) == 0) {
+        console_.Poll(0, running_, stop_requested, dispatch);
+        if (stop_requested || !running_) {
+          continue;
+        }
+      }
+      if (!in_boot_mode_ && reset_remaining_ == 0 &&
+          (cycle_ % kUart0PollInterval) == 0 && cccd_uart0_rx_pending()) {
+        TriggerReset(true);
+        std::cout << "\n[VP] UART0 upload detected -> resetting chip into bootloader.\n";
+        VpConsole::PrintPrompt();
+      }
+
+      StepClock();
+
+      if (top_.rst_ni && top_.cpu_fault_o) {
+        std::cerr << "Ibex reported a fault at cycle " << cycle_ << '\n';
+        result_ = 1;
+        break;
+      }
+      if (top_.rst_ni && iso_active_ && TickIso()) {
+        break;
+      }
+      if (top_.rst_ni && nfc_active_ && TickNfc()) {
+        break;
+      }
+      if (options_.cycles != 0 && ++cycle_ == options_.cycles) {
+        break;
+      }
+      if (options_.cycles == 0) {
+        ++cycle_;
+      }
+    }
+
+    CheckIncompleteSessions();
+    return result_;
+  }
+
+ private:
+  void StepClock() {
+    if (reset_remaining_ > 0) {
+      --reset_remaining_;
+    } else if (!top_.rst_ni) {
+      top_.rst_ni = 1;
+    }
+    context_.timeInc(1);
+    top_.clk_i = 1;
+    top_.eval();
+    context_.timeInc(1);
+    top_.clk_i = 0;
+    top_.eval();
+  }
+
+  void DeactivateIso() {
+    iso_active_ = false;
+    iso_reader_ = Iso7816Reader{};
+    ResetIsoPins(top_);
+  }
+
+  void DeactivateNfc() {
+    nfc_active_ = false;
+    nfc_reader_ = Iso14443Reader{};
+    ResetNfcPins(top_);
+  }
+
+  void ActivateNfc() {
+    nfc_reader_ = Iso14443Reader{};
+    ResetNfcPins(top_);
+    nfc_active_ = true;
+  }
+
+  void TriggerReset(bool boot_mode) {
+    in_boot_mode_ = boot_mode;
+    iso_active_ = false;
+    iso_reader_ = Iso7816Reader{};
+    nfc_active_ = false;
+    nfc_pending_ = false;
+    nfc_reader_ = Iso14443Reader{};
+    cccd_uart0_set_rx_enabled(boot_mode);
+    top_.boot_mode_i = boot_mode ? 1 : 0;
+    top_.card_clk_i = 0;
+    top_.card_rst_ni = 0;
+    top_.reader_drive_low_i = 0;
+    top_.rf_clk_i = 0;
+    top_.rf_field_i = 0;
+    top_.rf_rx_i = 1;
+    if (!top_.rst_ni) {
+      top_.rst_ni = 1;
+      top_.eval();
+    }
+    top_.rst_ni = 0;
+    top_.eval();
+    reset_remaining_ = kResetCycles;
+  }
+
+  void HandleCommand(VpConsole::Command cmd, std::string_view raw) {
+    switch (cmd) {
+      case VpConsole::Command::Empty:
+        break;
+      case VpConsole::Command::Run:
+        if (!running_) {
+          running_ = true;
+          std::cout << "Running...\n";
+        }
+        break;
+      case VpConsole::Command::Pause:
+        running_ = false;
+        std::cout << "Paused at cycle " << cycle_ << ".\n";
+        break;
+      case VpConsole::Command::Reset:
+        TriggerReset(false);
+        running_ = true;
+        std::cout << "Resetting chip (normal boot)...\n";
+        break;
+      case VpConsole::Command::Boot:
+        TriggerReset(true);
+        running_ = true;
+        std::cout << "Resetting chip into UART0 bootloader...\n";
+        break;
+      case VpConsole::Command::Iso:
+        iso_reader_ = Iso7816Reader{};
+        ResetIsoPins(top_);
+        iso_active_ = true;
+        running_ = true;
+        std::cout << "Starting ISO7816 reader session...\n";
+        break;
+      case VpConsole::Command::Nfc:
+        ActivateNfc();
+        running_ = true;
+        std::cout << "Starting ISO14443A reader session...\n";
+        break;
+      case VpConsole::Command::Status:
+        std::cout << (running_ ? "RUNNING" : "PAUSED") << " cycle=" << cycle_
+                  << " rst_ni=" << static_cast<int>(top_.rst_ni)
+                  << " boot_mode=" << static_cast<int>(top_.boot_mode_i)
+                  << " iso=" << (iso_active_ ? "ACTIVE" : "IDLE")
+                  << " nfc=" << (nfc_active_ ? "ACTIVE" : "IDLE") << '\n';
+        break;
+      case VpConsole::Command::Help:
+        VpConsole::PrintHelp();
+        break;
+      case VpConsole::Command::Quit:
+        stop_requested = 1;
+        return;
+      case VpConsole::Command::Unknown:
+        std::cout << "Unknown command: '" << raw << "'. Type 'h' for help.\n";
+        break;
+    }
+    VpConsole::PrintPrompt();
+  }
+
+  bool TickIso() {
+    // This fixture runs reader CLK at half the SoC clock, 3.6864 MHz.
+    top_.card_clk_i = !top_.card_clk_i;
+    top_.eval();
+    if (!top_.card_clk_i) {
+      return false;
+    }
+    const auto status = iso_reader_.Tick(top_);
+    if (status == Iso7816Reader::Result::Running) {
+      return false;
+    }
+    DeactivateIso();
+    if (status != Iso7816Reader::Result::Passed) {
+      if (options_.iso) {
+        result_ = 1;
+        return true;
+      }
+      VpConsole::PrintPrompt();
+      return false;
+    }
+    if (nfc_pending_) {
+      nfc_pending_ = false;
+      ActivateNfc();
+      return false;
+    }
+    if (iso_exit_on_done_) {
+      result_ = 0;
+      return true;
+    }
+    VpConsole::PrintPrompt();
+    return false;
+  }
+
+  bool TickNfc() {
+    // Tick rf_clk_i at 2 rising edges per SoC clk_i cycle (~14.7 MHz async carrier).
+    for (int rf_edge = 0; rf_edge < 2 && nfc_active_; ++rf_edge) {
+      top_.rf_clk_i = 1;
+      top_.eval();
+      const auto status = nfc_reader_.Tick(top_);
+      if (status != Iso14443Reader::Result::Running) {
+        DeactivateNfc();
+        if (nfc_exit_on_done_) {
+          result_ = status == Iso14443Reader::Result::Passed ? 0 : 1;
+          return true;
+        }
+        VpConsole::PrintPrompt();
+        return false;
+      }
+      top_.rf_clk_i = 0;
+      top_.eval();
+    }
+    return false;
+  }
+
+  void CheckIncompleteSessions() {
+    if (!(options_.iso || options_.nfc) || result_ != 0 || stop_requested) {
+      return;
+    }
+    if (!iso_active_ && !nfc_active_ && !nfc_pending_) {
+      return;
+    }
+    if (iso_active_) {
+      std::cerr << "ISO7816 session incomplete\n";
+    }
+    if (nfc_active_ || nfc_pending_) {
+      std::cerr << "ISO14443 session incomplete\n";
+    }
+    result_ = 1;
+  }
+
+  VerilatedContext &context_;
+  Vvp_top &top_;
+  const Options &options_;
+  VpConsole console_;
+  Iso7816Reader iso_reader_;
+  Iso14443Reader nfc_reader_;
+
+  std::uint64_t cycle_ = 0;
+  std::uint64_t reset_remaining_ = kResetCycles;
+  bool running_ = false;
+  bool in_boot_mode_ = false;
+  bool iso_active_ = false;
+  bool nfc_pending_ = false;
+  bool nfc_active_ = false;
+  bool iso_exit_on_done_ = false;
+  bool nfc_exit_on_done_ = false;
+  int result_ = 0;
+};
 
 }  // namespace
 
@@ -209,7 +410,8 @@ int main(int argc, char **argv) {
   VerilatedContext context;
   const std::string uart0_plusarg = "+UARTDPI_LOG_uart0=" + options.uart0_log;
   const std::string uart1_plusarg = "+UARTDPI_LOG_uart1=" + options.uart1_log;
-  const char *sim_args[] = {argv[0], uart0_plusarg.c_str(), uart1_plusarg.c_str()};
+  const char *sim_args[] = {argv[0], uart0_plusarg.c_str(),
+                            uart1_plusarg.c_str()};
   context.commandArgs(3, sim_args);
 
   Vvp_top top{&context};
@@ -228,345 +430,15 @@ int main(int argc, char **argv) {
   top.eval();
 
   if (!options.flash.empty()) {
-    const svScope scope = svGetScopeFromName("TOP.vp_top.u_soc");
-    if (scope == nullptr) {
-      std::cerr << "Cannot locate the flash loader in vp_top.u_soc\n";
+    const int rc = LoadFlashImage(options.flash);
+    if (rc != 0) {
       top.final();
-      return 1;
-    }
-    svSetScope(scope);
-
-    if (!cccd_load_flash(options.flash.c_str())) {
-      std::cerr << "Cannot load flash image (unreadable, empty or oversized): " << options.flash << '\n';
-      top.final();
-      return 2;
+      return rc;
     }
   }
 
-  constexpr std::uint64_t reset_cycles = 8;
-  constexpr std::uint64_t console_poll_interval = 2048;
-  constexpr std::uint64_t uart0_poll_interval = 1024;
-  constexpr int paused_poll_ms = 50;
-
-  std::uint64_t cycle = 0;
-  std::uint64_t reset_remaining = reset_cycles;
-  bool running = options.auto_run;
-  bool in_boot_mode = false;
-  bool iso_active = options.iso;
-  bool nfc_pending = options.nfc && options.iso;
-  bool nfc_active = options.nfc && !options.iso;
-  const bool iso_exit_on_done = options.iso && !options.nfc;
-  const bool nfc_exit_on_done = options.nfc;
-  cccd_uart0_set_rx_enabled(false);
-  bool owns_console_fd = false;
-  ConsoleHandle console{OpenConsoleFd(owns_console_fd), owns_console_fd};
-  bool stdin_open = true;
-  bool saw_any_input = false;
-  bool tried_tty_fallback = console.owned || (isatty(console.fd) != 0);
-  std::string line_buf;
-  int result = 0;
-  Iso7816Reader reader;
-  auto reader_result = Iso7816Reader::Result::Running;
-  Iso14443Reader nfc_reader;
-  auto nfc_result = Iso14443Reader::Result::Running;
-
-  auto deactivate_iso = [&]() {
-    iso_active = false;
-    reader = Iso7816Reader{};
-    reader_result = Iso7816Reader::Result::Running;
-    top.card_clk_i = 0;
-    top.card_rst_ni = 0;
-    top.reader_drive_low_i = 0;
-    top.eval();
-  };
-
-  auto deactivate_nfc = [&]() {
-    nfc_active = false;
-    nfc_reader = Iso14443Reader{};
-    nfc_result = Iso14443Reader::Result::Running;
-    top.rf_clk_i = 0;
-    top.rf_field_i = 0;
-    top.rf_rx_i = 1;
-    top.eval();
-  };
-
-  auto activate_nfc = [&]() {
-    nfc_reader = Iso14443Reader{};
-    nfc_result = Iso14443Reader::Result::Running;
-    top.rf_clk_i = 0;
-    top.rf_field_i = 0;
-    top.rf_rx_i = 1;
-    top.eval();
-    nfc_active = true;
-  };
-
-  auto trigger_reset = [&](bool boot_mode) {
-    in_boot_mode = boot_mode;
-    iso_active = false;
-    reader = Iso7816Reader{};
-    reader_result = Iso7816Reader::Result::Running;
-    nfc_active = false;
-    nfc_pending = false;
-    nfc_reader = Iso14443Reader{};
-    nfc_result = Iso14443Reader::Result::Running;
-    cccd_uart0_set_rx_enabled(boot_mode);
-    top.boot_mode_i = boot_mode ? 1 : 0;
-    top.card_clk_i = 0;
-    top.card_rst_ni = 0;
-    top.reader_drive_low_i = 0;
-    top.rf_clk_i = 0;
-    top.rf_field_i = 0;
-    top.rf_rx_i = 1;
-    if (!top.rst_ni) {
-      top.rst_ni = 1;
-      top.eval();
-    }
-    top.rst_ni = 0;
-    top.eval();
-    reset_remaining = reset_cycles;
-  };
-
-  auto dispatch_command = [&](std::string_view raw_line) {
-    const std::string cmd = NormalizeCommand(raw_line);
-    if (cmd.empty()) {
-      PrintPrompt();
-      return;
-    }
-    if (cmd == "r" || cmd == "run") {
-      if (!running) {
-        running = true;
-        std::cout << "Running...\n";
-      }
-      PrintPrompt();
-    } else if (cmd == "p" || cmd == "pause") {
-      running = false;
-      std::cout << "Paused at cycle " << cycle << ".\n";
-      PrintPrompt();
-    } else if (cmd == "reset") {
-      trigger_reset(false);
-      running = true;
-      std::cout << "Resetting chip (normal boot)...\n";
-      PrintPrompt();
-    } else if (cmd == "boot") {
-      trigger_reset(true);
-      running = true;
-      std::cout << "Resetting chip into UART0 bootloader...\n";
-      PrintPrompt();
-    } else if (cmd == "iso") {
-      reader = Iso7816Reader{};
-      reader_result = Iso7816Reader::Result::Running;
-      top.card_clk_i = 0;
-      top.card_rst_ni = 0;
-      top.reader_drive_low_i = 0;
-      top.eval();
-      iso_active = true;
-      running = true;
-      std::cout << "Starting ISO7816 reader session...\n";
-      PrintPrompt();
-    } else if (cmd == "nfc") {
-      activate_nfc();
-      running = true;
-      std::cout << "Starting ISO14443A reader session...\n";
-      PrintPrompt();
-    } else if (cmd == "s" || cmd == "status") {
-      std::cout << (running ? "RUNNING" : "PAUSED")
-                << " cycle=" << cycle
-                << " rst_ni=" << static_cast<int>(top.rst_ni)
-                << " boot_mode=" << static_cast<int>(top.boot_mode_i)
-                << " iso=" << (iso_active ? "ACTIVE" : "IDLE")
-                << " nfc=" << (nfc_active ? "ACTIVE" : "IDLE") << '\n';
-      PrintPrompt();
-    } else if (cmd == "h" || cmd == "help") {
-      PrintHelp();
-      PrintPrompt();
-    } else if (cmd == "q" || cmd == "quit") {
-      stop_requested = 1;
-    } else {
-      std::cout << "Unknown command: '" << cmd << "'. Type 'h' for help.\n";
-      PrintPrompt();
-    }
-  };
-
-  auto poll_console = [&](int timeout_ms) {
-    if (!stdin_open || stop_requested) {
-      return;
-    }
-    pollfd pfd{};
-    pfd.fd = console.fd;
-    pfd.events = POLLIN;
-    const int ready = poll(&pfd, 1, timeout_ms);
-    if (ready < 0) {
-      if (errno == EINTR) {
-        return;
-      }
-      stdin_open = false;
-      if (!running) {
-        stop_requested = 1;
-      }
-      return;
-    }
-    if (ready == 0) {
-      return;
-    }
-
-    bool saw_eof = false;
-    if ((pfd.revents & POLLIN) != 0) {
-      char buf[256];
-      ssize_t n = 0;
-      do {
-        n = read(console.fd, buf, sizeof(buf));
-      } while (n < 0 && errno == EINTR && !stop_requested);
-
-      if (n > 0) {
-        saw_any_input = true;
-        line_buf.append(buf, static_cast<std::size_t>(n));
-        std::size_t nl = 0;
-        while (!stop_requested && (nl = line_buf.find('\n')) != std::string::npos) {
-          const std::string line = line_buf.substr(0, nl);
-          line_buf.erase(0, nl + 1);
-          dispatch_command(line);
-        }
-      } else if (n == 0) {
-        saw_eof = true;
-      } else if (errno != EINTR) {
-        saw_eof = true;
-      }
-    } else if ((pfd.revents & (POLLHUP | POLLERR | POLLNVAL)) != 0) {
-      saw_eof = true;
-    }
-
-    if (saw_eof) {
-      if (!stop_requested && !line_buf.empty()) {
-        const std::string tail = std::move(line_buf);
-        line_buf.clear();
-        dispatch_command(tail);
-      }
-      if (!running && !stop_requested && !saw_any_input && !tried_tty_fallback) {
-        tried_tty_fallback = true;
-        const int tty_fd = TryOpenControllingTty();
-        if (tty_fd >= 0) {
-          console.Reset(tty_fd, true);
-          return;
-        }
-      }
-      stdin_open = false;
-      if (!running && !stop_requested) {
-        std::cout << '\n';
-        stop_requested = 1;
-      }
-    }
-  };
-
-  if (!running) {
-    std::cout << "Type 'r' + Enter to run, 'h' for help.\n";
-    PrintPrompt();
-  }
-
-  while (!stop_requested && !context.gotFinish()) {
-    if (!running) {
-      poll_console(paused_poll_ms);
-      continue;
-    }
-
-    if (stdin_open && (cycle % console_poll_interval) == 0) {
-      poll_console(0);
-      if (stop_requested || !running) {
-        continue;
-      }
-    }
-
-    if (!in_boot_mode && reset_remaining == 0 &&
-        (cycle % uart0_poll_interval) == 0 && cccd_uart0_rx_pending()) {
-      trigger_reset(true);
-      std::cout << "\n[VP] UART0 upload detected -> resetting chip into bootloader.\n";
-      PrintPrompt();
-    }
-
-    if (reset_remaining > 0) {
-      --reset_remaining;
-    } else if (!top.rst_ni) {
-      top.rst_ni = 1;
-    }
-
-    context.timeInc(1);
-    top.clk_i = 1;
-    top.eval();
-    context.timeInc(1);
-    top.clk_i = 0;
-    top.eval();
-
-    if (top.rst_ni && top.cpu_fault_o) {
-      std::cerr << "Ibex reported a fault at cycle " << cycle << '\n';
-      result = 1;
-      break;
-    }
-    if (top.rst_ni && iso_active) {
-      // This fixture runs reader CLK at half the SoC clock, 3.6864 MHz.
-      top.card_clk_i = !top.card_clk_i;
-      top.eval();
-      if (top.card_clk_i) {
-        reader_result = reader.Tick(top);
-        if (reader_result != Iso7816Reader::Result::Running) {
-          const auto completed = reader_result;
-          deactivate_iso();
-          if (completed != Iso7816Reader::Result::Passed) {
-            if (options.iso) {
-              result = 1;
-              break;
-            }
-            PrintPrompt();
-          } else if (nfc_pending) {
-            nfc_pending = false;
-            activate_nfc();
-          } else if (iso_exit_on_done) {
-            result = 0;
-            break;
-          } else {
-            PrintPrompt();
-          }
-        }
-      }
-    }
-    if (top.rst_ni && nfc_active) {
-      // Tick rf_clk_i at 2 rising edges per SoC clk_i cycle (~14.7 MHz async carrier).
-      for (int rf_edge = 0; rf_edge < 2 && nfc_active; ++rf_edge) {
-        top.rf_clk_i = 1;
-        top.eval();
-        nfc_result = nfc_reader.Tick(top);
-        if (nfc_result != Iso14443Reader::Result::Running) {
-          const auto completed = nfc_result;
-          deactivate_nfc();
-          if (nfc_exit_on_done) {
-            result = completed == Iso14443Reader::Result::Passed ? 0 : 1;
-            break;
-          }
-          PrintPrompt();
-          break;
-        }
-        top.rf_clk_i = 0;
-        top.eval();
-      }
-      if (nfc_exit_on_done && !nfc_active) {
-        break;
-      }
-    }
-    ++cycle;
-    if (options.cycles != 0 && cycle == options.cycles) {
-      break;
-    }
-  }
-
-  if ((options.iso || options.nfc) && result == 0 && !stop_requested &&
-      (iso_active || nfc_active || nfc_pending)) {
-    if (iso_active) {
-      std::cerr << "ISO7816 session incomplete\n";
-    }
-    if (nfc_active || nfc_pending) {
-      std::cerr << "ISO14443 session incomplete\n";
-    }
-    result = 1;
-  }
-
+  VpRunner runner(context, top, options);
+  const int result = runner.Run();
   top.final();
   return result;
 }

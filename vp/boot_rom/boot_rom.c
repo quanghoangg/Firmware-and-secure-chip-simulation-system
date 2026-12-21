@@ -1,9 +1,15 @@
+#include "boot_flash.h"
+#include "boot_uart.h"
 #include "cccd.h"
 #include "uart_boot.h"
 
 #ifdef CCCD_SECURE_BOOT
 #include "secure_boot.h"
 #endif
+
+enum {
+  kFlashEmptyWord = 0xFFFFFFFFu,
+};
 
 static __attribute__((noreturn)) void boot_halt(void) {
   for (;;) {
@@ -12,25 +18,12 @@ static __attribute__((noreturn)) void boot_halt(void) {
 }
 
 int main(void) {
-  if ((FLASH_CTRL->STATUS & FLASH_CTRL_STATUS_INITIALIZED) == 0u) {
-    FLASH_CTRL->INIT = FLASH_CTRL_INIT_VAL;
-    unsigned polls_remaining = 200000u;
-    while ((FLASH_CTRL->STATUS & FLASH_CTRL_STATUS_INITIALIZED) == 0u) {
-      if (--polls_remaining == 0u) {
-        boot_halt();
-      }
-    }
+  if (!boot_flash_init()) {
+    boot_halt();
   }
 
-  FLASH_CTRL->DEFAULT_REGION = CCCD_FIELD_SET(
-      FLASH_CTRL_DEFAULT_REGION_RESVAL,
-      FLASH_CTRL_DEFAULT_REGION_RD_EN_MASK,
-      FLASH_CTRL_DEFAULT_REGION_RD_EN_POS,
-      CCCD_MUBI4_TRUE);
-
   const bool boot_mode = (BOOT_CTRL->STATUS & BOOT_CTRL_STATUS_BOOT_MODE_MASK) != 0u;
-  const bool flash_empty =
-      (*(volatile const uint32_t *)(uintptr_t)CCCD_FLASH_ENTRY) == 0xFFFFFFFFu;
+  const bool flash_empty = boot_flash_read_word(CCCD_ENTRY_OFFSET) == kFlashEmptyWord;
 
   if (boot_mode || flash_empty) {
     if (!boot_mode) {
@@ -48,8 +41,7 @@ int main(void) {
   boot_uart1_log("[BOOT] Booting flash...\r\n");
 #endif
 
-  FLASH_CTRL->EXEC = FLASH_CTRL_PARAM_EXEC_EN;
-  __asm__ volatile("fence.i" ::: "memory");
+  boot_flash_enable_exec();
   ((void (*)(void))(uintptr_t)CCCD_FLASH_ENTRY)();
   boot_halt();
 }

@@ -64,7 +64,14 @@ add_custom_command(
   DEPENDS cccd_boot_rom "${CCCD_ROM_BINARY}" "${embed_tool}"
   VERBATIM)
 
-add_executable(cccd-vp src/main.cpp src/uart_pty.cpp src/iso7816_reader.cpp src/iso14443_reader.cpp "${embedded_rom}")
+add_executable(cccd-vp
+  src/main.cpp
+  src/uart_pty.cpp
+  src/vp_console.cpp
+  src/iso7816_reader.cpp
+  src/iso14443_phy.cpp
+  src/iso14443_reader.cpp
+  "${embedded_rom}")
 target_compile_features(cccd-vp PRIVATE cxx_std_17)
 target_link_libraries(cccd-vp PRIVATE util)
 target_compile_definitions(cccd-vp PRIVATE
