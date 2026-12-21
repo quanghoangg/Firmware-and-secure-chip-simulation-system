@@ -1,0 +1,134 @@
+{
+  "clock_hz": 7372800,
+  "uart_baud": 115200,
+  "rom": {
+    "base": "0x00040000",
+    "size": "0x00004000"
+  },
+  "sram": {
+    "base": "0x10000000",
+    "size": "0x00004000"
+  },
+  "flash": {
+    "base": "0x20000000",
+    "size": "0x00010000",
+    "bank_size": "0x00008000",
+    "page_size": "0x00000800",
+    "entry_offset": "0x00000080",
+    "manifest_offset": "0x0000F800"
+  },
+  "peripherals": [
+    {
+      "name": "UART0",
+      "base": "0x40000000",
+      "size": "0x00001000",
+      "sv_prefix": "Uart0",
+      "boot_rom": true,
+      "boot_rom_size": false
+    },
+    {
+      "name": "AES",
+      "base": "0x40001000",
+      "size": "0x00000100",
+      "sv_prefix": "Aes",
+      "boot_rom": false,
+      "boot_rom_size": false
+    },
+    {
+      "name": "HMAC",
+      "base": "0x40002000",
+      "size": "0x00002000",
+      "sv_prefix": "Hmac",
+      "boot_rom": true,
+      "boot_rom_size": false
+    },
+    {
+      "name": "KMAC",
+      "base": "0x40004000",
+      "size": "0x00001000",
+      "sv_prefix": "Kmac",
+      "boot_rom": false,
+      "boot_rom_size": false
+    },
+    {
+      "name": "ENTROPY_SRC",
+      "base": "0x40005000",
+      "size": "0x00000100",
+      "sv_prefix": "EntropySrc",
+      "boot_rom": true,
+      "boot_rom_size": false
+    },
+    {
+      "name": "CSRNG",
+      "base": "0x40006000",
+      "size": "0x00000100",
+      "sv_prefix": "Csrng",
+      "boot_rom": true,
+      "boot_rom_size": false
+    },
+    {
+      "name": "EDN",
+      "base": "0x40007000",
+      "size": "0x00000080",
+      "sv_prefix": "Edn",
+      "boot_rom": false,
+      "boot_rom_size": false
+    },
+    {
+      "name": "FLASH_CTRL",
+      "base": "0x40008000",
+      "size": "0x00000200",
+      "sv_prefix": "FlashCtrl",
+      "boot_rom": true,
+      "boot_rom_size": false
+    },
+    {
+      "name": "ISO7816",
+      "base": "0x40009000",
+      "size": "0x00001000",
+      "sv_prefix": "Iso7816",
+      "boot_rom": false,
+      "boot_rom_size": false
+    },
+    {
+      "name": "MONT",
+      "base": "0x4000A000",
+      "size": "0x00001000",
+      "sv_prefix": "Mont",
+      "boot_rom": true,
+      "boot_rom_size": false
+    },
+    {
+      "name": "UART1",
+      "base": "0x4000B000",
+      "size": "0x00001000",
+      "sv_prefix": "Uart1",
+      "boot_rom": true,
+      "boot_rom_size": true
+    },
+    {
+      "name": "BOOT_CTRL",
+      "base": "0x4000C000",
+      "size": "0x00000100",
+      "sv_prefix": "BootCtrl",
+      "boot_rom": true,
+      "boot_rom_size": true
+    },
+    {
+      "name": "ISO14443",
+      "base": "0x4000D000",
+      "size": "0x00001000",
+      "sv_prefix": "Iso14443",
+      "boot_rom": false,
+      "boot_rom_size": false
+    },
+    {
+      "name": "OTBN",
+      "base": "0x40010000",
+      "size": "0x00010000",
+      "sv_prefix": "Otbn",
+      "boot_rom": false,
+      "boot_rom_size": false
+    }
+  ]
+}

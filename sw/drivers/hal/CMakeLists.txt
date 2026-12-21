@@ -10,6 +10,7 @@ add_library(cccd_hal STATIC
   src/cccd_hal_kmac.c
   src/cccd_hal_mont.c
   src/cccd_hal_otbn.c
+  src/cccd_hal_rng.c
   src/cccd_hal_uart.c
 )
 

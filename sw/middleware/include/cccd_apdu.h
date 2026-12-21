@@ -5,14 +5,33 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "cccd_hal_csrng.h"
 #include "cccd_hal_def.h"
+#include "cccd_hal_rng.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 #define CCCD_APDU_MAX_DATA (256u)
+
+/* CCCD demo applet instruction and framing constants shared across transports. */
+enum {
+  CCCD_APDU_CLA_ISO = 0x00u,
+  CCCD_APDU_CLA_PROPRIETARY = 0x80u,
+
+  CCCD_APDU_INS_SELECT = 0xA4u,
+  CCCD_APDU_INS_GET_CHALLENGE = 0x84u,
+  CCCD_APDU_INS_GET_VERSION = 0xCAu,
+  CCCD_APDU_INS_ECHO = 0xE0u,
+  CCCD_APDU_INS_WTX_TEST = 0xF0u,
+  CCCD_APDU_INS_CONFIG_UID = 0xF2u,
+
+  CCCD_APDU_SELECT_P1 = 0x04u,
+  CCCD_APDU_SELECT_P2 = 0x0Cu,
+  CCCD_APDU_AID_LEN = 6u,
+  CCCD_APDU_MAX_CHALLENGE_LEN = 32u,
+  CCCD_APDU_MAX_ECHO_LEN = 160u,
+};
 
 typedef struct {
   uint8_t cla;
@@ -37,7 +56,7 @@ typedef HAL_StatusTypeDef (*CCCD_Applet_UidModeCallback)(void *ctx, bool uid_7by
 
 typedef struct {
   bool selected;
-  const CSRNG_HandleTypeDef *csrng;
+  const RNG_HandleTypeDef *rng;
   CCCD_Applet_WtxCallback wtx_cb;
   void *wtx_ctx;
   CCCD_Applet_UidModeCallback uid_mode_cb;
@@ -52,7 +71,7 @@ bool CCCD_APDU_Serialize(const CCCD_APDU_Response *rsp, uint8_t *out,
                          size_t max_out, size_t *out_len);
 
 void CCCD_Applet_Init(CCCD_Applet_Context *ctx,
-                      const CSRNG_HandleTypeDef *csrng,
+                      const RNG_HandleTypeDef *rng,
                       CCCD_Applet_WtxCallback wtx_cb, void *wtx_ctx,
                       CCCD_Applet_UidModeCallback uid_mode_cb,
                       void *uid_mode_ctx);

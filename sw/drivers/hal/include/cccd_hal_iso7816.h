@@ -13,6 +13,7 @@ typedef struct {
 
 // A session becomes ready after the hardware has sent its ATR.
 bool HAL_ISO7816_IsReady(const ISO7816_HandleTypeDef *card);
+bool HAL_ISO7816_HasRxByte(const ISO7816_HandleTypeDef *hcard);
 HAL_StatusTypeDef HAL_ISO7816_Receive(const ISO7816_HandleTypeDef *card,
                                       uint8_t *data, size_t length);
 HAL_StatusTypeDef HAL_ISO7816_Transmit(const ISO7816_HandleTypeDef *card,

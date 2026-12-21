@@ -14,7 +14,14 @@ if("${CCCD_BOOT_KEY_DIR}" STREQUAL "")
   set(CCCD_BOOT_KEY_DIR "${_default_boot_key_dir}")
 endif()
 
-set(rom_linker_script "${CMAKE_CURRENT_SOURCE_DIR}/arch/ld/rom.ld")
+include("${CMAKE_CURRENT_SOURCE_DIR}/arch/soc_config.cmake")
+
+set(rom_linker_script "${CMAKE_CURRENT_BINARY_DIR}/rom.ld")
+configure_file(
+  "${CMAKE_CURRENT_SOURCE_DIR}/arch/ld/rom.ld.in"
+  "${rom_linker_script}"
+  @ONLY
+)
 
 add_executable(boot_rom
   arch/startup/startup_rom.S

@@ -20,12 +20,72 @@ static const uint8_t kAtsResponse[] = {
 
 enum {
   kWtxPollLimit = 5000000u,
+  kFrameOverheadBytes = 3u, /* 1-byte PCB + 2-byte hardware CRC_A */
+
+  /* Activation and PPS command bytes. */
+  kCmdRats = 0xE0u,
+  kPpsPrefixMask = 0xF0u,
+  kPpsPrefix = 0xD0u,
+  kPps0NoPps1 = 0x01u,
+  kPps0WithPps1 = 0x11u,
+  kCidRfu = 0x0Fu,
+  kCidMask = 0x0Fu,
+
+  /* ISO/IEC 14443-4 PCB bitfields and block discriminators. */
+  kPcbBlockNumBit = 0x01u,
+  kPcbNadBit = 0x04u,
+  kPcbCidBit = 0x08u,
+  kPcbChainingBit = 0x10u,
+  kPcbNakBit = 0x10u,
+
+  kPcbIBlockBase = 0x02u,
+  kPcbIBlockMask = 0xE2u,
+  kPcbRBlockBase = 0xA2u,
+  kPcbRBlockMask = 0xE6u,
+  kPcbSBlockBase = 0xC2u,
+  kPcbSBlockMask = 0xC7u,
+  kPcbSWtxBase = 0xF2u,
+  kPcbSExactMask = 0xF7u,
+  kSTypeDeselect = 0x00u,
+
+  kWtxmMask = 0x3Fu,
+  kMaxWtxm = 59u,
+
+  /* Fallback status words for T=CL framing/handler errors. */
+  kSwWrongLength = 0x6700u,
+  kSwInternalError = 0x6F00u,
 };
 
 static void copy_bytes(uint8_t *dst, const uint8_t *src, size_t len) {
   for (size_t i = 0u; i < len; ++i) {
     dst[i] = src[i];
   }
+}
+
+static bool recv_valid_frame(const ISO14443_HandleTypeDef *hal,
+                             uint8_t *rx, size_t max_len, size_t *rx_len) {
+  bool crc_ok = false;
+  bool parity_err = false;
+  if (HAL_ISO14443_RecvFrame(hal, rx, max_len, rx_len, &crc_ok,
+                             &parity_err) != HAL_OK) {
+    return false;
+  }
+  /* ISO/IEC 14443-4 Section 7.5.5.2: stay silent on CRC or parity errors. */
+  return crc_ok && !parity_err && *rx_len > 0u;
+}
+
+static bool parse_optional_cid(const ISO14443_TCL_Context *ctx,
+                               const uint8_t *rx, size_t rx_len,
+                               size_t *inf_offset) {
+  if ((rx[0] & kPcbCidBit) == 0u) {
+    *inf_offset = 1u;
+    return true;
+  }
+  if (rx_len < 2u || (rx[1] & kCidMask) != ctx->cid) {
+    return false;
+  }
+  *inf_offset = 2u;
+  return true;
 }
 
 static void reset_session_state(ISO14443_TCL_Context *ctx, bool notify) {
@@ -66,7 +126,9 @@ static HAL_StatusTypeDef retransmit_last(ISO14443_TCL_Context *ctx) {
 }
 
 static HAL_StatusTypeDef send_r_ack(ISO14443_TCL_Context *ctx, bool record) {
-  const uint8_t rack[1] = {(uint8_t)(0xA2u | (ctx->picc_bn & 0x01u))};
+  const uint8_t rack[1] = {
+      (uint8_t)(kPcbRBlockBase | (ctx->picc_bn & kPcbBlockNumBit)),
+  };
   if (record) {
     return send_and_record(ctx, rack, sizeof(rack));
   }
@@ -74,8 +136,9 @@ static HAL_StatusTypeDef send_r_ack(ISO14443_TCL_Context *ctx, bool record) {
 }
 
 static HAL_StatusTypeDef send_tx_chunk(ISO14443_TCL_Context *ctx) {
-  /* Frame overhead: 1-byte PCB + 2-byte CRC_A (appended by hardware). */
-  size_t max_inf = (ctx->max_frame_size > 3u) ? (size_t)(ctx->max_frame_size - 3u) : 1u;
+  size_t max_inf = (ctx->max_frame_size > kFrameOverheadBytes)
+                       ? (size_t)(ctx->max_frame_size - kFrameOverheadBytes)
+                       : 1u;
   if (max_inf + 1u > sizeof(ctx->last_tx)) {
     max_inf = sizeof(ctx->last_tx) - 1u;
   }
@@ -87,7 +150,8 @@ static HAL_StatusTypeDef send_tx_chunk(ISO14443_TCL_Context *ctx) {
   const size_t chunk_len = more ? max_inf : remaining;
 
   uint8_t frame[ISO14443_TCL_MAX_FRAME_SIZE];
-  frame[0] = (uint8_t)(0x02u | (more ? 0x10u : 0x00u) | (ctx->picc_bn & 0x01u));
+  frame[0] = (uint8_t)(kPcbIBlockBase | (more ? kPcbChainingBit : 0x00u) |
+                       (ctx->picc_bn & kPcbBlockNumBit));
   copy_bytes(&frame[1], &ctx->tx_apdu[ctx->tx_apdu_offset], chunk_len);
 
   ctx->tx_apdu_offset += chunk_len;
@@ -97,8 +161,8 @@ static HAL_StatusTypeDef send_tx_chunk(ISO14443_TCL_Context *ctx) {
 
 static void handle_rats(ISO14443_TCL_Context *ctx, uint8_t param) {
   const uint8_t fsdi = (uint8_t)((param >> 4) & 0x0Fu);
-  const uint8_t cid = (uint8_t)(param & 0x0Fu);
-  if (cid == 0x0Fu) {
+  const uint8_t cid = (uint8_t)(param & kCidMask);
+  if (cid == kCidRfu) {
     return; /* CID=15 is RFU per ISO/IEC 14443-4 Section 5.1. */
   }
 
@@ -118,15 +182,15 @@ static void handle_rats(ISO14443_TCL_Context *ctx, uint8_t param) {
 }
 
 static void handle_pps(ISO14443_TCL_Context *ctx, const uint8_t *rx, size_t rx_len) {
-  if ((rx[0] & 0x0Fu) != ctx->cid || rx_len < 2u || rx_len > 3u) {
+  if ((rx[0] & kCidMask) != ctx->cid || rx_len < 2u || rx_len > 3u) {
     return;
   }
   const uint8_t pps0 = rx[1];
-  if (pps0 == 0x01u) {
+  if (pps0 == kPps0NoPps1) {
     if (rx_len != 2u) {
       return;
     }
-  } else if (pps0 == 0x11u) {
+  } else if (pps0 == kPps0WithPps1) {
     /* Only 106 kbps (DSI=0, DRI=0 => PPS1=0x00) is supported. */
     if (rx_len != 3u || rx[2] != 0x00u) {
       return;
@@ -142,13 +206,13 @@ static void handle_pps(ISO14443_TCL_Context *ctx, const uint8_t *rx, size_t rx_l
 
 static void handle_i_block(ISO14443_TCL_Context *ctx, uint8_t pcb,
                            const uint8_t *inf, size_t inf_len) {
-  if ((pcb & 0x04u) != 0u) {
+  if ((pcb & kPcbNadBit) != 0u) {
     return; /* NAD not supported (TC1 = 0x00). */
   }
   ctx->pps_allowed = false;
 
-  const uint8_t rx_bn = (uint8_t)(pcb & 0x01u);
-  const bool chaining = (pcb & 0x10u) != 0u;
+  const uint8_t rx_bn = (uint8_t)(pcb & kPcbBlockNumBit);
+  const bool chaining = (pcb & kPcbChainingBit) != 0u;
 
   if (rx_bn == ctx->picc_bn) {
     /* Retransmitted I-block from PCD: retransmit our last block without toggling. */
@@ -168,8 +232,8 @@ static void handle_i_block(ISO14443_TCL_Context *ctx, uint8_t pcb,
     ctx->rx_chaining = false;
     ctx->rx_apdu_len = 0u;
     if (!chaining) {
-      ctx->tx_apdu[0] = 0x67u;
-      ctx->tx_apdu[1] = 0x00u;
+      ctx->tx_apdu[0] = (uint8_t)(kSwWrongLength >> 8);
+      ctx->tx_apdu[1] = (uint8_t)(kSwWrongLength & 0xFFu);
       ctx->tx_apdu_len = 2u;
       ctx->tx_apdu_offset = 0u;
       (void)send_tx_chunk(ctx);
@@ -195,8 +259,8 @@ static void handle_i_block(ISO14443_TCL_Context *ctx, uint8_t pcb,
                            ctx->tx_apdu, &rsp_len, sizeof(ctx->tx_apdu));
   }
   if (!ok || rsp_len == 0u || rsp_len > sizeof(ctx->tx_apdu)) {
-    ctx->tx_apdu[0] = 0x6Fu;
-    ctx->tx_apdu[1] = 0x00u;
+    ctx->tx_apdu[0] = (uint8_t)(kSwInternalError >> 8);
+    ctx->tx_apdu[1] = (uint8_t)(kSwInternalError & 0xFFu);
     rsp_len = 2u;
   }
 
@@ -212,16 +276,12 @@ static void handle_i_block(ISO14443_TCL_Context *ctx, uint8_t pcb,
 
 static void handle_r_block(ISO14443_TCL_Context *ctx, uint8_t pcb) {
   ctx->pps_allowed = false;
-  const uint8_t rx_bn = (uint8_t)(pcb & 0x01u);
-  const bool is_nak = (pcb & 0x10u) != 0u;
+  const uint8_t rx_bn = (uint8_t)(pcb & kPcbBlockNumBit);
+  const bool is_nak = (pcb & kPcbNakBit) != 0u;
 
   if (is_nak) {
-    if (rx_bn == ctx->picc_bn) {
-      if (ctx->has_last_tx) {
-        (void)retransmit_last(ctx);
-      } else {
-        (void)send_r_ack(ctx, false);
-      }
+    if (rx_bn == ctx->picc_bn && ctx->has_last_tx) {
+      (void)retransmit_last(ctx);
     } else {
       /* PCD's previous block was not received by PICC: send R(ACK) with picc_bn. */
       (void)send_r_ack(ctx, false);
@@ -230,39 +290,32 @@ static void handle_r_block(ISO14443_TCL_Context *ctx, uint8_t pcb) {
   }
 
   /* R(ACK) */
-  if (ctx->tx_chaining) {
-    if (rx_bn != ctx->picc_bn) {
-      /* Rule E: toggle picc_bn and advance to next chained TX I-block. */
-      ctx->picc_bn = rx_bn;
-      (void)send_tx_chunk(ctx);
-    } else {
-      /* PCD missed our last chained I-block: retransmit without advancing. */
-      (void)retransmit_last(ctx);
-    }
-  } else {
-    if (rx_bn == ctx->picc_bn && ctx->has_last_tx) {
-      (void)retransmit_last(ctx);
-    } else {
-      (void)send_r_ack(ctx, false);
-    }
+  if (ctx->tx_chaining && rx_bn != ctx->picc_bn) {
+    /* Rule E: toggle picc_bn and advance to next chained TX I-block. */
+    ctx->picc_bn = rx_bn;
+    (void)send_tx_chunk(ctx);
+    return;
   }
+  if (ctx->tx_chaining || (rx_bn == ctx->picc_bn && ctx->has_last_tx)) {
+    (void)retransmit_last(ctx);
+    return;
+  }
+  (void)send_r_ack(ctx, false);
 }
 
 static void handle_s_block(ISO14443_TCL_Context *ctx, const uint8_t *rx,
                            size_t rx_len, size_t inf_offset) {
-  const uint8_t pcb = rx[0];
-  const uint8_t stype = (uint8_t)((pcb >> 4) & 0x03u);
+  const uint8_t stype = (uint8_t)((rx[0] >> 4) & 0x03u);
 
-  if (stype == 0x00u) {
-    /* S(DESELECT): reply with identical header, halt after TX, and reset session. */
-    if (rx_len != inf_offset) {
-      return;
-    }
-    uint8_t rsp[2];
-    copy_bytes(rsp, rx, inf_offset);
-    reset_session_state(ctx, true);
-    (void)HAL_ISO14443_SendFrame(ctx->hal, rsp, inf_offset, true);
+  if (stype != kSTypeDeselect || rx_len != inf_offset) {
+    return;
   }
+
+  /* S(DESELECT): reply with identical header, halt after TX, and reset session. */
+  uint8_t rsp[2];
+  copy_bytes(rsp, rx, inf_offset);
+  reset_session_state(ctx, true);
+  (void)HAL_ISO14443_SendFrame(ctx->hal, rsp, inf_offset, true);
 }
 
 void ISO14443_TCL_Init(ISO14443_TCL_Context *ctx,
@@ -308,19 +361,11 @@ HAL_StatusTypeDef ISO14443_TCL_Poll(ISO14443_TCL_Context *ctx) {
 
   uint8_t rx[ISO14443_TCL_MAX_FRAME_SIZE];
   size_t rx_len = 0u;
-  bool crc_ok = false;
-  bool parity_err = false;
-  if (HAL_ISO14443_RecvFrame(ctx->hal, rx, sizeof(rx), &rx_len, &crc_ok,
-                             &parity_err) != HAL_OK) {
+  if (!recv_valid_frame(ctx->hal, rx, sizeof(rx), &rx_len)) {
     return HAL_OK;
   }
 
-  /* ISO/IEC 14443-4 Section 7.5.5.2: stay silent on CRC or parity errors. */
-  if (!crc_ok || parity_err || rx_len == 0u) {
-    return HAL_OK;
-  }
-
-  if (rx_len == 2u && rx[0] == 0xE0u) {
+  if (rx_len == 2u && rx[0] == kCmdRats) {
     handle_rats(ctx, rx[1]);
     return HAL_OK;
   }
@@ -329,28 +374,24 @@ HAL_StatusTypeDef ISO14443_TCL_Poll(ISO14443_TCL_Context *ctx) {
     return HAL_OK;
   }
 
-  if (ctx->pps_allowed && (rx[0] & 0xF0u) == 0xD0u) {
+  if (ctx->pps_allowed && (rx[0] & kPpsPrefixMask) == kPpsPrefix) {
     handle_pps(ctx, rx, rx_len);
     return HAL_OK;
   }
 
-  const uint8_t pcb = rx[0];
-  size_t inf_offset = 1u;
-  if ((pcb & 0x08u) != 0u) {
-    /* Optional CID byte following PCB. */
-    if (rx_len < 2u || (rx[1] & 0x0Fu) != ctx->cid) {
-      return HAL_OK;
-    }
-    inf_offset = 2u;
+  size_t inf_offset = 0u;
+  if (!parse_optional_cid(ctx, rx, rx_len, &inf_offset)) {
+    return HAL_OK;
   }
 
-  if ((pcb & 0xE2u) == 0x02u) {
+  const uint8_t pcb = rx[0];
+  if ((pcb & kPcbIBlockMask) == kPcbIBlockBase) {
     handle_i_block(ctx, pcb, &rx[inf_offset], rx_len - inf_offset);
-  } else if ((pcb & 0xE6u) == 0xA2u) {
+  } else if ((pcb & kPcbRBlockMask) == kPcbRBlockBase) {
     if (rx_len == inf_offset) {
       handle_r_block(ctx, pcb);
     }
-  } else if ((pcb & 0xC7u) == 0xC2u) {
+  } else if ((pcb & kPcbSBlockMask) == kPcbSBlockBase) {
     handle_s_block(ctx, rx, rx_len, inf_offset);
   }
 
@@ -359,12 +400,13 @@ HAL_StatusTypeDef ISO14443_TCL_Poll(ISO14443_TCL_Context *ctx) {
 
 HAL_StatusTypeDef ISO14443_TCL_SendWTX(ISO14443_TCL_Context *ctx, uint8_t wtxm) {
   if (ctx == NULL || ctx->hal == NULL || !ctx->activated ||
-      wtxm == 0u || wtxm > 59u) {
+      wtxm == 0u || wtxm > kMaxWtxm) {
     return HAL_ERROR;
   }
 
-  const uint8_t req[2] = {0xF2u, (uint8_t)(wtxm & 0x3Fu)};
-  HAL_StatusTypeDef st = HAL_ISO14443_SendFrame(ctx->hal, req, sizeof(req), false);
+  const uint8_t req[2] = {kPcbSWtxBase, (uint8_t)(wtxm & kWtxmMask)};
+  const HAL_StatusTypeDef st =
+      HAL_ISO14443_SendFrame(ctx->hal, req, sizeof(req), false);
   if (st != HAL_OK) {
     return st;
   }
@@ -381,30 +423,18 @@ HAL_StatusTypeDef ISO14443_TCL_SendWTX(ISO14443_TCL_Context *ctx, uint8_t wtxm) 
 
     uint8_t rx[ISO14443_TCL_MAX_FRAME_SIZE];
     size_t rx_len = 0u;
-    bool crc_ok = false;
-    bool parity_err = false;
-    if (HAL_ISO14443_RecvFrame(ctx->hal, rx, sizeof(rx), &rx_len, &crc_ok,
-                               &parity_err) != HAL_OK) {
-      continue;
-    }
-    if (!crc_ok || parity_err || rx_len == 0u) {
+    size_t inf_offset = 0u;
+    if (!recv_valid_frame(ctx->hal, rx, sizeof(rx), &rx_len) ||
+        !parse_optional_cid(ctx, rx, rx_len, &inf_offset)) {
       continue;
     }
 
     const uint8_t pcb = rx[0];
-    size_t inf_offset = 1u;
-    if ((pcb & 0x08u) != 0u) {
-      if (rx_len < 2u || (rx[1] & 0x0Fu) != ctx->cid) {
-        continue;
-      }
-      inf_offset = 2u;
-    }
-
-    if ((pcb & 0xF7u) == 0xF2u && rx_len == inf_offset + 1u &&
-        (rx[inf_offset] & 0x3Fu) == (wtxm & 0x3Fu)) {
+    if ((pcb & kPcbSExactMask) == kPcbSWtxBase && rx_len == inf_offset + 1u &&
+        (rx[inf_offset] & kWtxmMask) == (wtxm & kWtxmMask)) {
       return HAL_OK;
     }
-    if ((pcb & 0xF7u) == 0xC2u && rx_len == inf_offset) {
+    if ((pcb & kPcbSExactMask) == kPcbSBlockBase && rx_len == inf_offset) {
       handle_s_block(ctx, rx, rx_len, inf_offset);
       return HAL_ERROR;
     }

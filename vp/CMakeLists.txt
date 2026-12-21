@@ -24,8 +24,13 @@ endif()
 find_package(verilator CONFIG REQUIRED HINTS ENV VERILATOR_ROOT)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
-include(../cmake/cccd-rtl.cmake)
 include(ExternalProject)
+
+get_filename_component(cccd_root "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
+include("${CMAKE_CURRENT_SOURCE_DIR}/soc_config.cmake")
+set(CCCD_SOC_RTL_CMAKE "${cccd_root}/hw/soc_rtl.cmake" CACHE FILEPATH
+  "CMake file defining SoC RTL sources and Verilator arguments")
+include("${CCCD_SOC_RTL_CMAKE}")
 
 option(CCCD_SECURE_BOOT "Build boot ROM with ECDSA-P256 verified boot" OFF)
 set(CCCD_BOOT_KEY_DIR "${CMAKE_CURRENT_SOURCE_DIR}" CACHE PATH
@@ -33,7 +38,6 @@ set(CCCD_BOOT_KEY_DIR "${CMAKE_CURRENT_SOURCE_DIR}" CACHE PATH
 option(CCCD_AES_ROUND_TRACE "Enable AES round trace output in simulation" OFF)
 set(RISCV_TOOLCHAIN_ROOT "" CACHE PATH "LLVM installation prefix for the RV32 boot ROM")
 
-get_filename_component(cccd_root "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
 set(boot_rom_dir "${CMAKE_CURRENT_BINARY_DIR}/boot_rom")
 set(CCCD_ROM_BINARY "${boot_rom_dir}/boot_rom.bin")
 
@@ -56,7 +60,7 @@ set(embed_tool "${CMAKE_CURRENT_SOURCE_DIR}/embed_boot_rom.py")
 add_custom_command(
   OUTPUT "${embedded_rom}"
   COMMAND "${Python3_EXECUTABLE}" "${embed_tool}"
-    "${CCCD_ROM_BINARY}" "${embedded_rom}" 16384
+    "${CCCD_ROM_BINARY}" "${embedded_rom}" "${CCCD_SOC_ROM_SIZE_DEC}"
   DEPENDS cccd_boot_rom "${CCCD_ROM_BINARY}" "${embed_tool}"
   VERBATIM)
 
@@ -77,23 +81,14 @@ verilate(cccd-vp
   TOP_MODULE vp_top
   SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/rtl/opentitan.vlt"
-    ${CCCD_RTL_LINTS}
-    ${CCCD_RTL_PACKAGES}
-    "${CMAKE_CURRENT_SOURCE_DIR}/../hw/rtl/cccd_soc_pkg.sv"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../hw/rtl/cccd_bus.sv"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../hw/rtl/cccd_iso7816.sv"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../hw/rtl/cccd_iso7816_serial.sv"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../hw/rtl/cccd_iso14443_phy.sv"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../hw/rtl/cccd_iso14443_anticoll.sv"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../hw/rtl/cccd_iso14443.sv"
-    ${CCCD_RTL_SOURCES}
-    "${CMAKE_CURRENT_SOURCE_DIR}/../hw/rtl/cccd_mont_mul256.sv"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../hw/rtl/cccd_mont.sv"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../hw/rtl/cccd_top.sv"
+    ${CCCD_SOC_RTL_SOURCES}
+    "${CMAKE_CURRENT_SOURCE_DIR}/rtl/soc_wrapper.sv"
     "${CMAKE_CURRENT_SOURCE_DIR}/rtl/uartdpi.sv"
     "${CMAKE_CURRENT_SOURCE_DIR}/rtl/vp_top.sv"
   VERILATOR_ARGS
-    ${CCCD_RTL_ARGS}
+    ${CCCD_SOC_VERILATOR_ARGS}
+    "+define+CCCD_CLOCK_HZ=${CCCD_SOC_CLOCK_HZ}"
+    "+define+CCCD_UART_BAUD=${CCCD_SOC_UART_BAUD}"
     ${aes_trace_arg}
 )
 

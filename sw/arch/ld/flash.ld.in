@@ -1,12 +1,10 @@
 OUTPUT_ARCH(riscv)
 ENTRY(_start)
 
-/* Secure Boot image: reserves the final 2 KB Flash page (0x2000F800..0x2000FFFF)
- * for the ECDSA-P256 firmware manifest. */
 MEMORY
 {
-  IMAGE (rx) : ORIGIN = 0x20000000, LENGTH = 0xF800
-  SRAM  (rw) : ORIGIN = 0x10000000, LENGTH = 0x4000
+  IMAGE (rx) : ORIGIN = @CCCD_LD_FLASH_BASE@, LENGTH = @CCCD_LD_FLASH_LENGTH@
+  SRAM  (rw) : ORIGIN = @CCCD_LD_SRAM_BASE@, LENGTH = @CCCD_LD_SRAM_LENGTH@
 }
 
 SECTIONS
@@ -15,8 +13,8 @@ SECTIONS
     KEEP(*(.vectors))
   } > IMAGE
 
-  /* Place the vector table before the startup code at ORIGIN(IMAGE) + 0x80. */
-  .text ORIGIN(IMAGE) + 0x80 : {
+  /* Place the vector table before the startup code at ORIGIN(IMAGE) + entry offset. */
+  .text ORIGIN(IMAGE) + @CCCD_LD_ENTRY_OFFSET@ : {
     KEEP(*(.text.startup))
     *(.text .text.*)
     *(.rodata .rodata.* .srodata .srodata.*)

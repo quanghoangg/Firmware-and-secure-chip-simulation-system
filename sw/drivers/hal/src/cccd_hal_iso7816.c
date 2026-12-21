@@ -12,6 +12,17 @@ bool HAL_ISO7816_IsReady(const ISO7816_HandleTypeDef *card) {
   return (regs->STATUS & ready) == ready;
 }
 
+bool HAL_ISO7816_HasRxByte(const ISO7816_HandleTypeDef *hcard) {
+  if (hcard == NULL || hcard->Instance == 0) {
+    return false;
+  }
+  const ISO7816_TypeDef *const regs = (const ISO7816_TypeDef *)hcard->Instance;
+  const uint32_t ready = CCCD_BIT(ISO7816_STATUS_SESSION_ACTIVE_BIT) |
+                         CCCD_BIT(ISO7816_STATUS_ATR_DONE_BIT) |
+                         CCCD_BIT(ISO7816_STATUS_RX_READY_BIT);
+  return (regs->STATUS & ready) == ready;
+}
+
 static HAL_StatusTypeDef wait_ready(const ISO7816_TypeDef *regs, uint32_t ready) {
   const uint32_t active = CCCD_BIT(ISO7816_STATUS_SESSION_ACTIVE_BIT);
   const uint32_t check = active | CCCD_BIT(ISO7816_STATUS_RX_OVERRUN_BIT);

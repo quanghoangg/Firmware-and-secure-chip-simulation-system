@@ -14,6 +14,8 @@ if(NOT CCCD_PYTHON)
   set(CCCD_PYTHON "${Python3_EXECUTABLE}")
 endif()
 
+include("${CMAKE_CURRENT_SOURCE_DIR}/arch/soc_config.cmake")
+
 add_subdirectory(arch)
 add_subdirectory(drivers/hal)
 add_subdirectory(middleware)
@@ -21,24 +23,41 @@ add_subdirectory(middleware)
 add_library(cccd_sdk INTERFACE)
 target_link_libraries(cccd_sdk INTERFACE cccd_arch cccd_hal cccd_middleware)
 
+set(CCCD_LD_FLASH_BASE "${CCCD_SOC_FLASH_BASE}")
+set(CCCD_LD_SRAM_BASE "${CCCD_SOC_SRAM_BASE}")
+set(CCCD_LD_SRAM_LENGTH "${CCCD_SOC_SRAM_SIZE}")
+set(CCCD_LD_ENTRY_OFFSET "${CCCD_SOC_FLASH_ENTRY_OFFSET}")
+
+math(EXPR _cccd_soc_flash_size "${CCCD_SOC_FLASH_SIZE}")
+math(EXPR _cccd_soc_flash_bank_size "${CCCD_SOC_FLASH_BANK_SIZE}")
+
 if(CCCD_FIRMWARE_FLASH_SIZE)
   math(EXPR _cccd_fw_flash_size "${CCCD_FIRMWARE_FLASH_SIZE}")
-  if(_cccd_fw_flash_size EQUAL 32768)
-    set(linker_script "${CMAKE_CURRENT_SOURCE_DIR}/arch/ld/flash_32k.ld")
-  elseif(_cccd_fw_flash_size EQUAL 65536)
+  if(_cccd_fw_flash_size EQUAL _cccd_soc_flash_bank_size)
+    set(CCCD_LD_FLASH_LENGTH "${CCCD_SOC_FLASH_BANK_SIZE}")
+  elseif(_cccd_fw_flash_size EQUAL _cccd_soc_flash_size)
     if(CCCD_SECURE_BOOT)
-      set(linker_script "${CMAKE_CURRENT_SOURCE_DIR}/arch/ld/flash_signed.ld")
+      set(CCCD_LD_FLASH_LENGTH "${CCCD_SOC_FLASH_SIGNED_LENGTH}")
     else()
-      set(linker_script "${CMAKE_CURRENT_SOURCE_DIR}/arch/ld/flash.ld")
+      set(CCCD_LD_FLASH_LENGTH "${CCCD_SOC_FLASH_SIZE}")
     endif()
   else()
-    message(FATAL_ERROR "Unsupported CCCD_FIRMWARE_FLASH_SIZE=${CCCD_FIRMWARE_FLASH_SIZE} (expected 0x8000 or 0x10000)")
+    message(FATAL_ERROR
+      "Unsupported CCCD_FIRMWARE_FLASH_SIZE=${CCCD_FIRMWARE_FLASH_SIZE} "
+      "(expected ${CCCD_SOC_FLASH_BANK_SIZE} or ${CCCD_SOC_FLASH_SIZE})")
   endif()
 elseif(CCCD_SECURE_BOOT)
-  set(linker_script "${CMAKE_CURRENT_SOURCE_DIR}/arch/ld/flash_signed.ld")
+  set(CCCD_LD_FLASH_LENGTH "${CCCD_SOC_FLASH_SIGNED_LENGTH}")
 else()
-  set(linker_script "${CMAKE_CURRENT_SOURCE_DIR}/arch/ld/flash.ld")
+  set(CCCD_LD_FLASH_LENGTH "${CCCD_SOC_FLASH_SIZE}")
 endif()
+
+set(linker_script "${CMAKE_CURRENT_BINARY_DIR}/flash.ld")
+configure_file(
+  "${CMAKE_CURRENT_SOURCE_DIR}/arch/ld/flash.ld.in"
+  "${linker_script}"
+  @ONLY
+)
 
 set(firmware_target "${CCCD_FIRMWARE_NAME}")
 
@@ -78,7 +97,8 @@ if(CCCD_SECURE_BOOT)
     OUTPUT "${signed_flash}"
     COMMAND "${CCCD_PYTHON}" "${sign_tool}" --openssl "${CCCD_OPENSSL}"
       sign "${sign_key}" "${flash_bin}" "${signed_flash}"
-      --manifest-offset 0xF800 --entry-offset 0x80
+      --manifest-offset "${CCCD_SOC_FLASH_MANIFEST_OFFSET}"
+      --entry-offset "${CCCD_SOC_FLASH_ENTRY_OFFSET}"
     DEPENDS "${flash_bin}" "${sign_key}" "${sign_tool}"
     VERBATIM)
   list(APPEND flash_outputs "${signed_flash}")
@@ -91,7 +111,7 @@ add_custom_target(flash
   COMMAND "${CCCD_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/flash_uart.py"
     --image "${flash_image}"
     --port "${CCCD_UART_PORT}"
-    --baud 115200
+    --baud "${CCCD_SOC_UART_BAUD}"
   DEPENDS ${flash_outputs} "${CMAKE_CURRENT_SOURCE_DIR}/tools/flash_uart.py"
   USES_TERMINAL
   VERBATIM)

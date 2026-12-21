@@ -228,9 +228,9 @@ int main(int argc, char **argv) {
   top.eval();
 
   if (!options.flash.empty()) {
-    const svScope scope = svGetScopeFromName("TOP.vp_top");
+    const svScope scope = svGetScopeFromName("TOP.vp_top.u_soc");
     if (scope == nullptr) {
-      std::cerr << "Cannot locate the flash loader in vp_top\n";
+      std::cerr << "Cannot locate the flash loader in vp_top.u_soc\n";
       top.final();
       return 1;
     }
