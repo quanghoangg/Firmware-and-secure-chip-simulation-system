@@ -15,6 +15,7 @@ set(CCCD_SOC_RTL_SOURCES
   ${CCCD_RTL_SOURCES}
   "${_cccd_hw_dir}/rtl/cccd_mont_mul256.sv"
   "${_cccd_hw_dir}/rtl/cccd_mont.sv"
+  "${_cccd_hw_dir}/rtl/cccd_boot_ctrl.sv"
   "${_cccd_hw_dir}/rtl/cccd_top.sv"
 )
 

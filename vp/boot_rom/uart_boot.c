@@ -5,6 +5,7 @@
 
 #include "boot_flash.h"
 #include "boot_uart.h"
+#include "boot_util.h"
 #include "cccd.h"
 
 enum {
@@ -28,21 +29,6 @@ enum {
 _Static_assert(CCCD_FLASH_PAGE_SIZE <= 0xFFFFu &&
                    (CCCD_FLASH_SIZE / CCCD_FLASH_PAGE_SIZE) <= 0xFFFFu,
                "Flash geometry must fit in SYNC info field");
-
-static uint32_t load_le32(const uint8_t *bytes) {
-  return (uint32_t)bytes[0] | ((uint32_t)bytes[1] << 8) | ((uint32_t)bytes[2] << 16) |
-         ((uint32_t)bytes[3] << 24);
-}
-
-static uint32_t crc32_update(uint32_t crc, const uint8_t *data, size_t len) {
-  for (size_t i = 0; i < len; ++i) {
-    crc ^= data[i];
-    for (unsigned bit = 0; bit < 8u; ++bit) {
-      crc = (crc >> 1) ^ ((crc & 1u) != 0u ? 0xEDB88320u : 0u);
-    }
-  }
-  return crc;
-}
 
 static void send_response(uint8_t status, uint8_t cmd, uint32_t info) {
   uint8_t resp[12];
@@ -85,8 +71,8 @@ bool uart_boot_load(void) {
     boot_uart0_rx(header, sizeof(header));
 
     const uint8_t cmd = header[0];
-    const uint32_t addr = load_le32(&header[4]);
-    const uint32_t len = load_le32(&header[8]);
+    const uint32_t addr = boot_load_le32(&header[4]);
+    const uint32_t len = boot_load_le32(&header[8]);
 
     if (len > kMaxChunkBytes) {
       send_response(kStatusErrParam, cmd, 0u);
@@ -99,11 +85,11 @@ bool uart_boot_load(void) {
     boot_uart0_rx(crc_buf, sizeof(crc_buf));
 
     uint32_t computed_crc = 0xFFFFFFFFu;
-    computed_crc = crc32_update(computed_crc, header, sizeof(header));
-    computed_crc = crc32_update(computed_crc, data, len);
+    computed_crc = boot_crc32_update(computed_crc, header, sizeof(header));
+    computed_crc = boot_crc32_update(computed_crc, data, len);
     computed_crc ^= 0xFFFFFFFFu;
 
-    if (computed_crc != load_le32(crc_buf)) {
+    if (computed_crc != boot_load_le32(crc_buf)) {
       send_response(kStatusErrCrc, cmd, 0u);
       continue;
     }

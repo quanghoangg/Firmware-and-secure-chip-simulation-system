@@ -39,6 +39,7 @@ TEST_SUITE: tuple[TestCase, ...] = (
     TestCase("iso14443 [secure-boot]", "iso14443.py", "iso14443_contactless", secure_boot=True),
     TestCase("dual_interface [secure-boot]", "dual_interface.py", "dual_interface", secure_boot=True),
     TestCase("iso7816_contact [secure-boot]", "iso7816_contact.py", "iso7816_contact", secure_boot=True),
+    TestCase("secure_boot [cold/fast/neg]", "secure_boot.py", "uart_echo", secure_boot=True),
 )
 
 

@@ -6,6 +6,7 @@ module cccd_top (
   input logic uart1_rx_i,
   output logic uart1_tx_o,
   input logic boot_mode_i,
+  input logic [31:0] lifecycle_i,
   input logic card_clk_i,
   input logic card_rst_ni,
   input logic card_io_i,
@@ -18,6 +19,7 @@ module cccd_top (
   input logic entropy_rng_valid_i,
   input logic [3:0] entropy_rng_bits_i,
   output logic entropy_rng_enable_o,
+  output logic boot_fatal_o,
   output logic cpu_fault_o
 );
   import cccd_soc_pkg::*;
@@ -212,23 +214,12 @@ module cccd_top (
     .intr_rx_break_err_o(), .intr_rx_timeout_o(), .intr_rx_parity_err_o()
   );
 
-  logic [7:0] boot_ctrl_addr;
-  logic boot_ctrl_re, boot_ctrl_we, boot_ctrl_err;
-  logic [31:0] boot_ctrl_rdata;
-
-  tlul_adapter_reg #(
-    .RegAw(8), .CmdIntgCheck(1'b1), .EnableRspIntgGen(1'b1), .EnableDataIntgGen(1'b1)
-  ) u_boot_ctrl (
+  cccd_boot_ctrl u_boot_ctrl (
     .clk_i, .rst_ni,
     .tl_i(device_request[BootCtrlDevice]), .tl_o(device_response[BootCtrlDevice]),
-    .en_ifetch_i(MuBi4False), .intg_error_o(),
-    .re_o(boot_ctrl_re), .we_o(boot_ctrl_we), .addr_o(boot_ctrl_addr),
-    .wdata_o(), .be_o(), .busy_i(1'b0),
-    .rdata_i(boot_ctrl_rdata), .error_i(boot_ctrl_err)
+    .boot_mode_i, .lifecycle_i,
+    .flash_exec_en_o(), .boot_locked_o(), .boot_fatal_o
   );
-
-  assign boot_ctrl_err = boot_ctrl_we || (boot_ctrl_re && boot_ctrl_addr != 8'h00);
-  assign boot_ctrl_rdata = (boot_ctrl_addr == 8'h00) ? {31'b0, boot_mode_i} : 32'b0;
 
   edn_pkg::edn_req_t [NumEdnEndpoints-1:0] entropy_request;
   edn_pkg::edn_rsp_t [NumEdnEndpoints-1:0] entropy_response;

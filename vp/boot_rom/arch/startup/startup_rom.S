@@ -43,6 +43,7 @@ _start:
   call main
 
 trap_handler:
+  call boot_fatal
   wfi
   j trap_handler
 .size _start, . - _start

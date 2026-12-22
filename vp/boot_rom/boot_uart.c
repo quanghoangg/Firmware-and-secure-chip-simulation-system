@@ -2,6 +2,7 @@
 
 #include <stdbool.h>
 
+#include "boot_util.h"
 #include "cccd.h"
 
 enum {
@@ -9,17 +10,14 @@ enum {
   kUartAllIntrMask = 0xFFFFFFFFu,
 };
 
-static uint32_t uart_baud_nco(void) {
-  return (uint32_t)((((uint64_t)CCCD_UART_BAUD << 20) / CCCD_CLOCK_HZ) & UART_CTRL_NCO_MASK);
+static bool g_uart1_enabled = true;
+
+void boot_uart1_set_enabled(bool enabled) {
+  g_uart1_enabled = enabled;
 }
 
-static bool uart_wait_bits(__I uint32_t *reg, uint32_t mask, uint32_t value) {
-  for (unsigned i = 0; i < kUartPollLimit; ++i) {
-    if ((*reg & mask) == value) {
-      return true;
-    }
-  }
-  return false;
+static uint32_t uart_baud_nco(void) {
+  return (uint32_t)((((uint64_t)CCCD_UART_BAUD << 20) / CCCD_CLOCK_HZ) & UART_CTRL_NCO_MASK);
 }
 
 static uint64_t u64_divmod_u32(uint64_t num, uint32_t den, uint32_t *rem_out) {
@@ -47,18 +45,18 @@ static uint64_t u64_divmod_u32(uint64_t num, uint32_t den, uint32_t *rem_out) {
 }
 
 void boot_uart1_log(const char *msg) {
-  if (msg == NULL) {
+  if (!g_uart1_enabled || msg == NULL) {
     return;
   }
   UART1->CTRL = CCCD_FIELD_PREP(UART_CTRL_NCO_MASK, UART_CTRL_NCO_POS, uart_baud_nco()) |
                 UART_CTRL_TX;
   while (*msg != '\0') {
-    if (!uart_wait_bits(&UART1->STATUS, UART_STATUS_TXFULL, 0u)) {
+    if (!boot_wait_bits(&UART1->STATUS, UART_STATUS_TXFULL, 0u, 0u, kUartPollLimit)) {
       return;
     }
     UART1->WDATA = (uint8_t)*msg++;
   }
-  (void)uart_wait_bits(&UART1->STATUS, UART_STATUS_TXIDLE, UART_STATUS_TXIDLE);
+  (void)boot_wait_bits(&UART1->STATUS, UART_STATUS_TXIDLE, UART_STATUS_TXIDLE, 0u, kUartPollLimit);
 }
 
 void boot_uart1_log_u64(uint64_t val) {

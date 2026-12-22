@@ -2,10 +2,12 @@
 // top-level (cccd_top). This is the only VP RTL file to edit when swapping SoC
 // implementations.
 module soc_wrapper (
-  input  logic clk_i,
-  input  logic rst_ni,
-  input  logic boot_mode_i,
-  output logic cpu_fault_o,
+  input  logic        clk_i,
+  input  logic        rst_ni,
+  input  logic        boot_mode_i,
+  input  logic [31:0] lifecycle_i,
+  output logic        boot_fatal_o,
+  output logic        cpu_fault_o,
   input  logic uart0_rx_i,
   output logic uart0_tx_o,
   input  logic uart1_rx_i,
@@ -33,10 +35,10 @@ module soc_wrapper (
   end
 
   cccd_top u_chip (
-    .clk_i, .rst_ni, .cpu_fault_o,
+    .clk_i, .rst_ni, .boot_fatal_o, .cpu_fault_o,
     .uart_rx_i(uart0_rx_i), .uart_tx_o(uart0_tx_o),
     .uart1_rx_i(uart1_rx_i), .uart1_tx_o(uart1_tx_o),
-    .boot_mode_i,
+    .boot_mode_i, .lifecycle_i,
     .card_clk_i, .card_rst_ni, .card_io_i,
     .card_io_o, .card_io_en_o,
     .rf_clk_i, .rf_field_i, .rf_rx_i, .rf_tx_o,

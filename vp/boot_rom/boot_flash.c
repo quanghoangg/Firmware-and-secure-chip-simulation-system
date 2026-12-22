@@ -2,6 +2,7 @@
 
 #include <stddef.h>
 
+#include "boot_util.h"
 #include "cccd.h"
 
 enum {
@@ -14,18 +15,8 @@ _Static_assert(CCCD_FLASH_PAGE_SIZE == FLASH_CTRL_PARAM_BYTES_PER_PAGE,
 _Static_assert(CCCD_FLASH_SIZE / CCCD_FLASH_PAGE_SIZE <= FLASH_CTRL_MP_REGION_SIZE_MASK,
                "Flash region zero must cover the entire flash");
 
-static uint32_t load_le32(const uint8_t *bytes) {
-  return (uint32_t)bytes[0] | ((uint32_t)bytes[1] << 8) | ((uint32_t)bytes[2] << 16) |
-         ((uint32_t)bytes[3] << 24);
-}
-
 static bool flash_wait_bits(__I uint32_t *reg, uint32_t mask, uint32_t value) {
-  for (unsigned i = 0; i < kFlashPollLimit; ++i) {
-    if ((*reg & mask) == value) {
-      return true;
-    }
-  }
-  return false;
+  return boot_wait_bits(reg, mask, value, 0u, kFlashPollLimit);
 }
 
 static bool flash_wait_idle(void) {
@@ -176,7 +167,7 @@ bool boot_flash_program(uint32_t offset, const uint8_t *data, uint32_t byte_len)
       if (!flash_wait_bits(&FLASH_CTRL->STATUS, FLASH_CTRL_STATUS_PROG_FULL, 0u)) {
         return false;
       }
-      FLASH_CTRL->PROG_FIFO = load_le32(cursor);
+      FLASH_CTRL->PROG_FIFO = boot_load_le32(cursor);
       cursor += sizeof(uint32_t);
     }
     if (!flash_finish_op()) {

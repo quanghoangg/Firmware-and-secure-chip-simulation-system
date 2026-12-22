@@ -1,8 +1,12 @@
 #ifndef CCCD_BOOT_UART_H_
 #define CCCD_BOOT_UART_H_
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+
+// Enables or silences UART1 boot logging (disabled in PROD lifecycle).
+void boot_uart1_set_enabled(bool enabled);
 
 // Configures UART1 for TX and writes a NUL-terminated log message.
 void boot_uart1_log(const char *msg);

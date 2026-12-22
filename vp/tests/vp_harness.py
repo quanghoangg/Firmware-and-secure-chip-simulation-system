@@ -144,11 +144,13 @@ class VpProcess:
         fw_bin: Path,
         *,
         extra_args: tuple[str, ...] = (),
+        interactive_stdin: bool = False,
         prefix: str = "cccd-vp-",
     ) -> None:
         self._vp_bin = vp_bin
         self._fw_bin = fw_bin
         self._extra_args = extra_args
+        self._interactive_stdin = interactive_stdin
         self._prefix = prefix
         self._scratch: TemporaryDirectory[str] | None = None
         self.uart0_log = Path()
@@ -175,7 +177,10 @@ class VpProcess:
             str(self.uart1_log),
         ]
         self.proc = subprocess.Popen(
-            cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+            cmd,
+            stdin=subprocess.PIPE if self._interactive_stdin else subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
         )
         return self
 

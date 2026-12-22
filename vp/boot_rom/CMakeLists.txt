@@ -26,8 +26,10 @@ configure_file(
 add_executable(boot_rom
   arch/startup/startup_rom.S
   boot_rom.c
+  boot_ctrl.c
   boot_flash.c
   boot_uart.c
+  boot_util.c
   uart_boot.c
 )
 set_target_properties(boot_rom PROPERTIES SUFFIX ".elf")
@@ -54,6 +56,8 @@ if(CCCD_SECURE_BOOT)
   endif()
   target_sources(boot_rom PRIVATE
     boot_ecdsa_p256.c
+    boot_hash.c
+    boot_rng.c
     secure_boot.c
     "${CCCD_BOOT_KEY_DIR}/boot_key.h"
   )

@@ -33,6 +33,9 @@ constexpr std::uint64_t kResetCycles = 8;
 constexpr std::uint64_t kConsolePollInterval = 2048;
 constexpr std::uint64_t kUart0PollInterval = 1024;
 constexpr int kPausedPollMs = 50;
+constexpr std::uint32_t kLifecycleDev = 0x5A5A5A5Au;
+constexpr std::uint32_t kLifecycleProd = 0xA5A5A5A5u;
+constexpr int kExitBootFatal = 3;
 
 volatile std::sig_atomic_t stop_requested = 0;
 
@@ -43,6 +46,7 @@ struct Options {
   std::string uart0_log = CCCD_DEFAULT_LOG_UART0;
   std::string uart1_log = CCCD_DEFAULT_LOG_UART1;
   std::uint64_t cycles = 0;
+  std::uint32_t lifecycle = kLifecycleDev;
   bool auto_run = false;
   bool iso = false;
   bool nfc = false;
@@ -50,7 +54,26 @@ struct Options {
 
 void PrintUsage(std::ostream &out) {
   out << "Usage: cccd-vp [--run] [--iso] [--nfc] [--flash FW.bin]"
+         " [--lifecycle dev|prod|0xHEX]"
          " [--uart-log FILE] [--uart0-log FILE] [--cycles COUNT]\n";
+}
+
+bool ParseLifecycle(std::string_view value, std::uint32_t &out) {
+  if (value == "dev") {
+    out = kLifecycleDev;
+    return true;
+  }
+  if (value == "prod") {
+    out = kLifecycleProd;
+    return true;
+  }
+  int base = 10;
+  if (value.size() > 2 && value[0] == '0' && (value[1] == 'x' || value[1] == 'X')) {
+    value.remove_prefix(2);
+    base = 16;
+  }
+  const auto parsed = std::from_chars(value.begin(), value.end(), out, base);
+  return parsed.ec == std::errc{} && parsed.ptr == value.end();
 }
 
 bool ParseOptions(int argc, char **argv, Options &options) {
@@ -78,6 +101,10 @@ bool ParseOptions(int argc, char **argv, Options &options) {
       options.uart1_log = value;
     } else if (option == "--uart0-log") {
       options.uart0_log = value;
+    } else if (option == "--lifecycle") {
+      if (!ParseLifecycle(value, options.lifecycle)) {
+        return false;
+      }
     } else if (option == "--cycles") {
       const auto parsed =
           std::from_chars(value.begin(), value.end(), options.cycles);
@@ -157,8 +184,9 @@ class VpRunner {
           continue;
         }
       }
-      if (!in_boot_mode_ && reset_remaining_ == 0 &&
-          (cycle_ % kUart0PollInterval) == 0 && cccd_uart0_rx_pending()) {
+      if (options_.lifecycle == kLifecycleDev && !in_boot_mode_ &&
+          reset_remaining_ == 0 && (cycle_ % kUart0PollInterval) == 0 &&
+          cccd_uart0_rx_pending()) {
         TriggerReset(true);
         std::cout << "\n[VP] UART0 upload detected -> resetting chip into bootloader.\n";
         VpConsole::PrintPrompt();
@@ -170,6 +198,17 @@ class VpRunner {
         std::cerr << "Ibex reported a fault at cycle " << cycle_ << '\n';
         result_ = 1;
         break;
+      }
+      if (top_.rst_ni && top_.boot_fatal_o && !boot_fatal_seen_) {
+        boot_fatal_seen_ = true;
+        std::cerr << "[VP] BOOT_CTRL FATAL_FAULT asserted at cycle " << cycle_ << '\n';
+        if (options_.auto_run) {
+          result_ = kExitBootFatal;
+          break;
+        }
+        running_ = false;
+        VpConsole::PrintPrompt();
+        continue;
       }
       if (top_.rst_ni && iso_active_ && TickIso()) {
         break;
@@ -224,6 +263,7 @@ class VpRunner {
 
   void TriggerReset(bool boot_mode) {
     in_boot_mode_ = boot_mode;
+    boot_fatal_seen_ = false;
     iso_active_ = false;
     iso_reader_ = Iso7816Reader{};
     nfc_active_ = false;
@@ -383,6 +423,7 @@ class VpRunner {
   std::uint64_t reset_remaining_ = kResetCycles;
   bool running_ = false;
   bool in_boot_mode_ = false;
+  bool boot_fatal_seen_ = false;
   bool iso_active_ = false;
   bool nfc_pending_ = false;
   bool nfc_active_ = false;
@@ -417,6 +458,7 @@ int main(int argc, char **argv) {
   Vvp_top top{&context};
   top.clk_i = 0;
   top.boot_mode_i = 0;
+  top.lifecycle_i = options.lifecycle;
   top.card_clk_i = 0;
   top.card_rst_ni = 0;
   top.reader_drive_low_i = 0;

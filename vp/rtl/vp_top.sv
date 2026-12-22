@@ -6,18 +6,20 @@
 `endif
 
 module vp_top (
-  input  logic clk_i,
-  input  logic rst_ni,
-  input  logic boot_mode_i,
-  input  logic card_clk_i,
-  input  logic card_rst_ni,
-  input  logic reader_drive_low_i,
-  output logic contact_io_o,
-  input  logic rf_clk_i,
-  input  logic rf_field_i,
-  input  logic rf_rx_i,
-  output logic rf_tx_o,
-  output logic cpu_fault_o
+  input  logic        clk_i,
+  input  logic        rst_ni,
+  input  logic        boot_mode_i,
+  input  logic [31:0] lifecycle_i,
+  input  logic        card_clk_i,
+  input  logic        card_rst_ni,
+  input  logic        reader_drive_low_i,
+  output logic        contact_io_o,
+  input  logic        rf_clk_i,
+  input  logic        rf_field_i,
+  input  logic        rf_rx_i,
+  output logic        rf_tx_o,
+  output logic        boot_fatal_o,
+  output logic        cpu_fault_o
 );
   localparam int unsigned ClockHz  = `CCCD_CLOCK_HZ;
   localparam int unsigned UartBaud = `CCCD_UART_BAUD;
@@ -33,6 +35,8 @@ module vp_top (
     .clk_i,
     .rst_ni,
     .boot_mode_i,
+    .lifecycle_i,
+    .boot_fatal_o,
     .cpu_fault_o,
     .uart0_rx_i(uart0_rx),
     .uart0_tx_o(uart0_tx),
